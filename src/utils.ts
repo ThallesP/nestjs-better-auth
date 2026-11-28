@@ -29,3 +29,69 @@ export async function getRequestFromContext(context: ExecutionContext) {
 
 	return context.switchToHttp().getRequest();
 }
+
+/** The parts of an Express, Fastify, Hono or Node response that can add a header */
+interface CookieResponse {
+	headersSent?: boolean;
+	raw?: { headersSent?: boolean };
+	append?: (name: string, value: string) => unknown;
+	header?: (
+		name: string,
+		value: string,
+		options?: { append: boolean },
+	) => unknown;
+	appendHeader?: (name: string, value: string) => unknown;
+}
+
+// Synchronous, and the response is never returned from an `async` function: a Fastify reply is a thenable,
+// so awaiting it would wait for the response to be sent and the request would hang
+function writeSetCookies(
+	response: CookieResponse | undefined,
+	cookies: string[],
+): void {
+	if (!response || response.headersSent || response.raw?.headersSent) return;
+
+	for (const cookie of cookies) {
+		if (typeof response.append === "function") {
+			// Express
+			response.append("set-cookie", cookie);
+		} else if (typeof response.header === "function") {
+			// Fastify always appends `set-cookie`, Hono does with `append`
+			response.header("set-cookie", cookie, { append: true });
+		} else if (typeof response.appendHeader === "function") {
+			// Node `ServerResponse`
+			response.appendHeader("set-cookie", cookie);
+		}
+	}
+}
+
+/**
+ * Adds `Set-Cookie` headers to the response of the current request, keeping the ones it already has.
+ * Does nothing for a WebSocket message or an RPC call, which have no response, or when the headers of the
+ * response are already sent.
+ * @param context - The execution context
+ * @param cookies - The values of the `Set-Cookie` headers
+ */
+export async function appendSetCookies(
+	context: ExecutionContext,
+	cookies: string[],
+): Promise<void> {
+	if (cookies.length === 0) return;
+
+	const contextType = context.getType<"graphql" | "ws" | "http" | "rpc">();
+	if (contextType === "http") {
+		writeSetCookies(context.switchToHttp().getResponse(), cookies);
+	}
+
+	if (contextType === "graphql") {
+		// The name of the response depends on what the GraphQL context of the application holds
+		const gqlContext = (await getGqlExecutionContext())
+			.create(context)
+			.getContext();
+
+		writeSetCookies(
+			gqlContext.res ?? gqlContext.reply ?? gqlContext.req?.res,
+			cookies,
+		);
+	}
+}

@@ -58,9 +58,14 @@ export function createTestAppModule(
 				driver: ApolloDriver,
 				autoSchemaFile: true,
 				path: "/graphql",
-				context: ({ req, res }: { req: Request; res: Response }) => ({
+				// Express passes `({ req, res })`, Fastify passes `(request, reply)`
+				context: (
+					{ req, res }: { req: Request; res: Response },
+					reply: unknown,
+				) => ({
 					req,
 					res,
+					reply,
 				}),
 			}),
 		],

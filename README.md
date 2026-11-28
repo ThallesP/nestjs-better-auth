@@ -91,6 +91,8 @@ If you configure `trustedOrigins`, this module also applies Better Auth CORS hea
 
 GraphQL is supported and works the same way as REST: the global guard applies to resolvers too, and you can use `@AllowAnonymous()`/`@OptionalAuth()` on queries and mutations.
 
+The guard sends the cookies that Better Auth sets while reading the session, such as a renewed [`session.cookieCache`](https://better-auth.com/docs/concepts/session-management) cookie. With GraphQL on Fastify, put the `reply` in the GraphQL context so the guard can add them (`context: (request, reply) => ({ req: request, reply })`). WebSocket messages have no HTTP response, so no cookie is sent for them.
+
 WebSocket is also supported and works in the same way as REST and GraphQL: you can use `@AllowAnonymous()`/`@OptionalAuth()` on any connections, but you must set the AuthGuard for all of them, either at the Gateway or Message level, like so:
 
 ```ts

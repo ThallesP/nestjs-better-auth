@@ -16,7 +16,7 @@ import {
 	type AuthModuleOptions,
 	MODULE_OPTIONS_TOKEN,
 } from "./auth-module-definition.ts";
-import { getRequestFromContext } from "./utils.ts";
+import { appendSetCookies, getRequestFromContext } from "./utils.ts";
 
 /**
  * Type representing a valid user session after authentication
@@ -131,6 +131,28 @@ export class AuthGuard implements CanActivate {
 	) {}
 
 	/**
+	 * Reads the session and sends the cookies that Better Auth set while reading it, such as a renewed
+	 * `session_data` cookie cache. Without them the browser keeps the expired cookies, and every following
+	 * request reads the database.
+	 * @param context - The execution context of the current request
+	 * @param headers - The request headers containing session cookies
+	 * @returns The session, or null if there is none
+	 */
+	private async getSession(
+		context: ExecutionContext,
+		headers: Headers,
+	): Promise<UserSession | null> {
+		const result = await this.options.auth.api.getSession({
+			headers,
+			returnHeaders: true,
+		});
+
+		await appendSetCookies(context, result.headers.getSetCookie());
+
+		return result.response;
+	}
+
+	/**
 	 * Validates if the current request is authenticated
 	 * Attaches session and user information to the request object
 	 * Supports HTTP, GraphQL and WebSocket execution contexts
@@ -139,11 +161,10 @@ export class AuthGuard implements CanActivate {
 	 */
 	async canActivate(context: ExecutionContext): Promise<boolean> {
 		const request = await getRequestFromContext(context);
-		const session: UserSession | null = await this.options.auth.api.getSession({
-			headers: fromNodeHeaders(
-				request.headers || request?.handshake?.headers || [],
-			),
-		});
+		const session = await this.getSession(
+			context,
+			fromNodeHeaders(request.headers || request?.handshake?.headers || []),
+		);
 
 		request.session = session;
 		request.user = session?.user ?? null; // useful for observability tools like Sentry
