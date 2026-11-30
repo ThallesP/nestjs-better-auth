@@ -33,14 +33,30 @@ export async function getRequestFromContext(context: ExecutionContext) {
 /** The parts of an Express, Fastify, Hono or Node response that can add a header */
 interface CookieResponse {
 	headersSent?: boolean;
-	raw?: { headersSent?: boolean };
+	raw?: {
+		headersSent?: boolean;
+		getHeader?: (name: string) => number | string | string[] | undefined;
+	};
 	append?: (name: string, value: string) => unknown;
 	header?: (
 		name: string,
-		value: string,
+		value: number | string | string[],
 		options?: { append: boolean },
 	) => unknown;
 	appendHeader?: (name: string, value: string) => unknown;
+}
+
+// The guard runs more than once for a GraphQL query with several fields
+const responsesWithCopiedCookies = new WeakSet<CookieResponse>();
+
+// Fastify sends the `set-cookie` of the reply in place of the one on the Node response, where a middleware
+// writes, so that one is copied to the reply
+function copyRawCookies(response: CookieResponse): void {
+	const cookies = response.raw?.getHeader?.("set-cookie");
+	if (cookies === undefined || responsesWithCopiedCookies.has(response)) return;
+
+	response.header?.("set-cookie", cookies);
+	responsesWithCopiedCookies.add(response);
 }
 
 // Synchronous, and the response is never returned from an `async` function: a Fastify reply is a thenable,
@@ -50,6 +66,8 @@ function writeSetCookies(
 	cookies: string[],
 ): void {
 	if (!response || response.headersSent || response.raw?.headersSent) return;
+
+	copyRawCookies(response);
 
 	for (const cookie of cookies) {
 		if (typeof response.append === "function") {
