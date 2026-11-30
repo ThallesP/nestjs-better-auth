@@ -64,22 +64,26 @@ type DatabaseHookFn = (data: unknown, ...rest: unknown[]) => unknown;
 /**
  * Runs before database hooks in order with Better Auth's contract: `false`
  * aborts the operation, `{ data }` is merged into the record handed to the
- * next hook, and the merged record is returned as `{ data }`.
+ * next hook, and only the fields the hooks supplied are returned as `{ data }`
+ * so Better Auth does not overwrite changes made by others with the original.
  */
 function chainBeforeDatabaseHooks(
 	...hooks: (DatabaseHookFn | undefined)[]
 ): DatabaseHookFn {
 	return async (data, ...rest) => {
 		let current = data;
+		let changes: object | undefined;
 		for (const hook of hooks) {
 			if (!hook) continue;
 			const result = await hook(current, ...rest);
 			if (result === false) return false;
 			if (result && typeof result === "object" && "data" in result) {
-				current = { ...(current as object), ...(result.data as object) };
+				const supplied = result.data as object;
+				current = { ...(current as object), ...supplied };
+				changes = { ...changes, ...supplied };
 			}
 		}
-		return current === data ? undefined : { data: current };
+		return changes ? { data: changes } : undefined;
 	};
 }
 
