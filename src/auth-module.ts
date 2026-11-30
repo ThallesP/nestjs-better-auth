@@ -59,6 +59,34 @@ const DATABASE_HOOKS = [
 	{ metadataKey: AFTER_DATABASE_HOOK_KEY, hookType: "after" as const },
 ];
 
+type DatabaseHookFn = (data: unknown, ...rest: unknown[]) => unknown;
+
+/**
+ * Runs before database hooks in order with Better Auth's contract: `false`
+ * aborts the operation, `{ data }` is merged into the record handed to the
+ * next hook, and only the fields the hooks supplied are returned as `{ data }`
+ * so Better Auth does not overwrite changes made by others with the original.
+ */
+function chainBeforeDatabaseHooks(
+	...hooks: (DatabaseHookFn | undefined)[]
+): DatabaseHookFn {
+	return async (data, ...rest) => {
+		let current = data;
+		let changes: object | undefined;
+		for (const hook of hooks) {
+			if (!hook) continue;
+			const result = await hook(current, ...rest);
+			if (result === false) return false;
+			if (result && typeof result === "object" && "data" in result) {
+				const supplied = result.data as object;
+				current = { ...(current as object), ...supplied };
+				changes = { ...changes, ...supplied };
+			}
+		}
+		return changes ? { data: changes } : undefined;
+	};
+}
+
 type AdapterRequest = ExpressRequest & {
 	raw?: ExpressRequest;
 	originalUrl?: string;
@@ -348,14 +376,19 @@ export class AuthModule
 			databaseHooks[model][operation] ??= {};
 
 			const originalHook = databaseHooks[model][operation][hookType];
-			databaseHooks[model][operation][hookType] = async (
-				...args: unknown[]
-			) => {
-				if (originalHook) {
-					await originalHook(...args);
-				}
-				return providerMethod.apply(providerClass, args);
-			};
+			const providerHook = (...args: unknown[]) =>
+				providerMethod.apply(providerClass, args);
+
+			// Better Auth reads the return value of before hooks only.
+			databaseHooks[model][operation][hookType] =
+				hookType === "before"
+					? chainBeforeDatabaseHooks(originalHook, providerHook)
+					: async (...args: unknown[]) => {
+							if (originalHook) {
+								await originalHook(...args);
+							}
+							return providerHook(...args);
+						};
 		}
 	}
 
