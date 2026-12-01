@@ -154,6 +154,21 @@ describe("options e2e", () => {
 		});
 	});
 
+	it("should parse nested urlencoded bodies by default", async () => {
+		testSetup = await createTestApp();
+
+		const response = await request(testSetup.app.getHttpServer())
+			.post("/test/form-body")
+			.type("form")
+			.send("user[name]=Ada&tags[]=a&tags[]=b");
+
+		expect(response.status).toBe(201);
+		expect(response.body).toEqual({
+			hasBody: true,
+			body: { user: { name: "Ada" }, tags: ["a", "b"] },
+		});
+	});
+
 	it("should allow customizing the json parser limit", async () => {
 		const largePayload = "x".repeat(150_000);
 

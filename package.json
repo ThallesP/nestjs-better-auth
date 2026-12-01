@@ -68,7 +68,6 @@
 		"fastify": "^5.6.1",
 		"graphql": "^16.11.0",
 		"hono": "^4.11.4",
-		"qs": "^6.14.0",
 		"reflect-metadata": "^0.2.2",
 		"socket.io": "^4.8.1",
 		"socket.io-client": "^4.8.1",
@@ -85,7 +84,6 @@
 		"better-auth": ">=1.5.0 <2.0.0",
 		"express": "^5.1.0",
 		"graphql": "^16.11.0",
-		"qs": "^6.14.0",
 		"typescript": "^5.9.2 || ^6.0.0 || ^7.0.0"
 	},
 	"peerDependenciesMeta": {
@@ -100,12 +98,10 @@
 		},
 		"graphql": {
 			"optional": true
-		},
-		"qs": {
-			"optional": true
 		}
 	},
 	"dependencies": {
-		"body-parser": "^2.2.2"
+		"body-parser": "^2.2.2",
+		"qs": "^6.14.0"
 	}
 }
