@@ -698,6 +698,21 @@ The available options are:
 | `disableControllers`        | `false` | When set to `true`, does not register any controllers. Use this if you want to handle routes manually.                                                                   |
 | `middleware`                | `undefined` | Optional middleware function that wraps the Better Auth handler. Receives `(req, res, next)` parameters. Useful for integrating with request-scoped libraries like MikroORM's RequestContext. |
 
+The options object is typed as `AuthModuleOptions`, which you can import to type the factory of `AuthModule.forRootAsync()`:
+
+```ts
+import { AuthModule, type AuthModuleOptions } from "@thallesp/nestjs-better-auth";
+
+AuthModule.forRootAsync({
+  useFactory: (): AuthModuleOptions => ({
+    auth,
+    bodyParser: { rawBody: true },
+  }),
+  // `disableGlobalAuthGuard`, `disableControllers` and `isGlobal` are set here, not in the factory
+  disableGlobalAuthGuard: false,
+});
+```
+
 ### Body Parser Configuration
 
 Use `bodyParser` to customize the parsers that this library re-adds after you disable Nest's built-in body parser:
