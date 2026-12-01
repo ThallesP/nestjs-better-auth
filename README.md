@@ -236,6 +236,19 @@ export class ProjectsController {
 
 Use this when the controller only needs an active organization ID for scoping data, but authorization is handled elsewhere or organization roles are dynamic.
 
+On these routes the guard has already checked the active organization, so you can type the session as `ActiveOrgSession` instead of `UserSession`. `session.session.activeOrganizationId` is then a `string`, and you don't need to check it again. This also applies to routes protected by `@OrgRoles()` or `@MemberHasPermission()`, and like `UserSession` it accepts your auth instance type (`ActiveOrgSession<typeof auth>`).
+
+```ts
+import { ActiveOrgSession, RequireActiveOrg, Session } from "@thallesp/nestjs-better-auth";
+
+@RequireActiveOrg()
+@Get("projects")
+async getProjects(@Session() session: ActiveOrgSession) {
+  const organizationId: string = session.session.activeOrganizationId;
+  return this.projectsService.findAll(organizationId);
+}
+```
+
 #### @OrgRoles() - Organization-Level Roles
 
 Use `@OrgRoles()` for organization-scoped protection when you want to require an active organization and one of the specified organization member roles.
