@@ -59,6 +59,14 @@ const AuthErrorType = {
 	FORBIDDEN: "FORBIDDEN",
 } as const;
 
+const AUTHORIZATION_METADATA_KEYS = [
+	"REQUIRE_ACTIVE_ORG",
+	"ROLES",
+	"ORG_ROLES",
+	"USER_HAS_PERMISSION",
+	"MEMBER_HAS_PERMISSION",
+];
+
 /**
  * Lazy-load WsException to make @nestjs/websockets an optional dependency
  */
@@ -160,7 +168,9 @@ export class AuthGuard implements CanActivate {
 			context.getClass(),
 		]);
 
-		if (!session && isOptional) return true;
+		// An authorization decorator cannot be satisfied without a session, so it wins over @OptionalAuth()
+		if (!session && isOptional && !this.requiresAuthorization(context))
+			return true;
 
 		const ctxType = context.getType();
 		if (!session) throw await AuthContextErrorMap[ctxType].UNAUTHORIZED();
@@ -485,5 +495,20 @@ export class AuthGuard implements CanActivate {
 			);
 			return false;
 		}
+	}
+
+	/**
+	 * Checks if the route declares a role, permission or active organization requirement.
+	 * @param context - The execution context of the current request
+	 * @returns True if any authorization decorator applies to the route
+	 */
+	private requiresAuthorization(context: ExecutionContext): boolean {
+		return AUTHORIZATION_METADATA_KEYS.some((key) => {
+			const value = this.reflector.getAllAndOverride<unknown>(key, [
+				context.getHandler(),
+				context.getClass(),
+			]);
+			return Array.isArray(value) ? value.length > 0 : !!value;
+		});
 	}
 }

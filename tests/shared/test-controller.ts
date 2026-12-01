@@ -29,6 +29,20 @@ export class TestController {
 		return { authenticated: !!req.user, session: req.session };
 	}
 
+	@OptionalAuth()
+	@Roles(["admin"])
+	@Get("optional-admin")
+	optionalAdmin(@Request() req: UserSession) {
+		return { user: req.user };
+	}
+
+	@OptionalAuth()
+	@RequireActiveOrg()
+	@Get("optional-active-org")
+	optionalActiveOrg(@Request() req: UserSession) {
+		return { user: req.user };
+	}
+
 	@AllowAnonymous()
 	@Post("echo-body")
 	echoBody(@Request() req: { body?: unknown; rawBody?: Buffer }) {
