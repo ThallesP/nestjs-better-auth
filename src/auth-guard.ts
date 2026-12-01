@@ -54,6 +54,24 @@ export type UserSession<T = unknown> = T extends {
 			};
 		};
 
+/**
+ * Type representing the session on a route protected by `@RequireActiveOrg()`,
+ * `@OrgRoles()` or `@MemberHasPermission()`. The guard rejects the request when
+ * no organization is active, so `activeOrganizationId` is always set there.
+ *
+ * @example
+ * ```ts
+ * @RequireActiveOrg()
+ * @Get('projects')
+ * getProjects(@Session() session: ActiveOrgSession<typeof auth>) {
+ *   session.session.activeOrganizationId; // ✅ string, not string | undefined
+ * }
+ * ```
+ */
+export type ActiveOrgSession<T = unknown> = UserSession<T> & {
+	session: { activeOrganizationId: string };
+};
+
 const AuthErrorType = {
 	UNAUTHORIZED: "UNAUTHORIZED",
 	FORBIDDEN: "FORBIDDEN",
