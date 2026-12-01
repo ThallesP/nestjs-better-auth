@@ -68,6 +68,28 @@ describe("rest auth e2e", () => {
 		});
 	});
 
+	it.each(["/test/optional-admin", "/test/optional-active-org"])(
+		"should require a session on optional route %s that declares an authorization decorator",
+		async (path) => {
+			await request(testSetup.app.getHttpServer()).get(path).expect(401);
+		},
+	);
+
+	it("should still check roles on an optional route when a session is present", async () => {
+		const signUp = await testSetup.auth.api.signUpEmail({
+			body: {
+				name: faker.person.fullName(),
+				email: faker.internet.email(),
+				password: faker.internet.password({ length: 10 }),
+			},
+		});
+
+		await request(testSetup.app.getHttpServer())
+			.get("/test/optional-admin")
+			.set("Authorization", `Bearer ${signUp.token}`)
+			.expect(403);
+	});
+
 	it("should be able to sign up and authenticate", async () => {
 		const signUp = await testSetup.auth.api.signUpEmail({
 			body: {

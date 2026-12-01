@@ -172,6 +172,8 @@ export class OptionalController {
 }
 ```
 
+`@OptionalAuth()` only makes the session optional. A route that also declares `@Roles()`, `@OrgRoles()`, `@RequireActiveOrg()`, `@UserHasPermission()` or `@MemberHasPermission()` still requires a session, so anonymous requests to it get `401`.
+
 ### Role-Based Access Control
 
 This library provides two role decorators for different use cases:
