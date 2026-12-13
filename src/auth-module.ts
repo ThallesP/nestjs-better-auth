@@ -43,7 +43,11 @@ import {
 	DATABASE_HOOK_KEY,
 	HOOK_KEY,
 } from "./symbols.ts";
-import type { DatabaseHookModel, DatabaseHookOperation } from "./decorators.ts";
+import type {
+	AuthHookContext,
+	DatabaseHookModel,
+	DatabaseHookOperation,
+} from "./decorators.ts";
 import { AuthGuard } from "./auth-guard.ts";
 import { APP_GUARD } from "@nestjs/core";
 import { normalizePath } from "@nestjs/common/utils/shared.utils.js";
@@ -58,6 +62,30 @@ const DATABASE_HOOKS = [
 	{ metadataKey: BEFORE_DATABASE_HOOK_KEY, hookType: "before" as const },
 	{ metadataKey: AFTER_DATABASE_HOOK_KEY, hookType: "after" as const },
 ];
+
+type ConfiguredHook<Result> = (
+	ctx: AuthHookContext & { returnHeaders: true },
+) => Promise<{ headers: Headers; response: Result }>;
+
+type BeforeHookResult =
+	| { context?: Partial<AuthHookContext> }
+	| null
+	| undefined;
+
+type BeforeHookMethod = (
+	ctx: AuthHookContext,
+) => BeforeHookResult | Promise<BeforeHookResult>;
+
+type AfterHookMethod = (ctx: AuthHookContext) => unknown;
+
+type DatabaseHookResult = false | { data?: object } | undefined;
+
+type BeforeDatabaseHook = (
+	data: object,
+	...context: unknown[]
+) => DatabaseHookResult | Promise<DatabaseHookResult>;
+
+type AfterDatabaseHook = (...args: unknown[]) => unknown;
 
 type AdapterRequest = ExpressRequest & {
 	raw?: ExpressRequest;
@@ -277,7 +305,7 @@ export class AuthModule
 	}
 
 	private setupHooks(
-		providerMethod: (...args: unknown[]) => unknown,
+		providerMethod: BeforeHookMethod & AfterHookMethod,
 		providerClass: { new (...args: unknown[]): unknown },
 	) {
 		if (!this.options.auth.options.hooks) return;
@@ -288,23 +316,73 @@ export class AuthModule
 
 			const hookPath = Reflect.getMetadata(metadataKey, providerMethod);
 
-			const originalHook = this.options.auth.options.hooks[hookType];
-			this.options.auth.options.hooks[hookType] = createAuthMiddleware(
-				async (ctx) => {
-					if (originalHook) {
-						await originalHook(ctx);
-					}
+			const chain = {
+				before: AuthModule.chainBeforeHook,
+				after: AuthModule.chainAfterHook,
+			}[hookType];
 
-					if (hookPath && hookPath !== ctx.path) return;
-
-					await providerMethod.apply(providerClass, [ctx]);
-				},
+			this.options.auth.options.hooks[hookType] = chain(
+				this.options.auth.options.hooks[hookType],
+				providerMethod.bind(providerClass),
+				hookPath,
 			);
 		}
 	}
 
+	private static chainBeforeHook(
+		configured: ConfiguredHook<BeforeHookResult> | undefined,
+		method: BeforeHookMethod,
+		path?: string,
+	) {
+		return createAuthMiddleware(async (ctx) => {
+			const first = await AuthModule.resultOf(configured, ctx);
+			const isResponse =
+				typeof first === "object" && first !== null && !first.context;
+			if (isResponse) return first;
+			if (path && path !== ctx.path) return first;
+
+			const next = await method({ ...ctx, ...first?.context });
+			if (!first?.context || !next?.context) return next ?? first;
+
+			return { context: { ...first.context, ...next.context } };
+		});
+	}
+
+	private static chainAfterHook(
+		configured: ConfiguredHook<unknown> | undefined,
+		method: AfterHookMethod,
+		path?: string,
+	) {
+		return createAuthMiddleware(async (ctx) => {
+			const first = await AuthModule.resultOf(configured, ctx);
+			if (first !== undefined) ctx.context.returned = first;
+			if (path && path !== ctx.path) return first;
+
+			return (await method(ctx)) ?? first;
+		});
+	}
+
+	private static async resultOf<Result>(
+		hook: ConfiguredHook<Result> | undefined,
+		ctx: AuthHookContext,
+	) {
+		if (!hook) return undefined;
+
+		const { headers, response } = await hook({ ...ctx, returnHeaders: true });
+		ctx.context.responseHeaders ??= new Headers();
+		for (const [name, value] of headers) {
+			if (name === "set-cookie") {
+				ctx.context.responseHeaders.append(name, value);
+			} else {
+				ctx.context.responseHeaders.set(name, value);
+			}
+		}
+
+		return response;
+	}
+
 	private setupDatabaseHooks(
-		providerMethod: (...args: unknown[]) => unknown,
+		providerMethod: BeforeDatabaseHook & AfterDatabaseHook,
 		providerClass: { new (...args: unknown[]): unknown },
 	) {
 		if (!this.options.auth.options.databaseHooks) return;
@@ -323,16 +401,42 @@ export class AuthModule
 			databaseHooks[model] ??= {};
 			databaseHooks[model][operation] ??= {};
 
-			const originalHook = databaseHooks[model][operation][hookType];
-			databaseHooks[model][operation][hookType] = async (
-				...args: unknown[]
-			) => {
-				if (originalHook) {
-					await originalHook(...args);
-				}
-				return providerMethod.apply(providerClass, args);
-			};
+			const chain = {
+				before: AuthModule.chainBeforeDatabaseHook,
+				after: AuthModule.chainAfterDatabaseHook,
+			}[hookType];
+
+			databaseHooks[model][operation][hookType] = chain(
+				databaseHooks[model][operation][hookType],
+				providerMethod.bind(providerClass),
+			);
 		}
+	}
+
+	private static chainBeforeDatabaseHook(
+		configured: BeforeDatabaseHook | undefined,
+		method: BeforeDatabaseHook,
+	): BeforeDatabaseHook {
+		return async (data, ...context) => {
+			const first = await configured?.(data, ...context);
+			if (first === false) return false;
+
+			const next = await method({ ...data, ...first?.data }, ...context);
+			if (next === false) return false;
+			if (!first?.data && !next?.data) return undefined;
+
+			return { data: { ...first?.data, ...next?.data } };
+		};
+	}
+
+	private static chainAfterDatabaseHook(
+		configured: AfterDatabaseHook | undefined,
+		method: AfterDatabaseHook,
+	): AfterDatabaseHook {
+		return async (...args) => {
+			await configured?.(...args);
+			await method(...args);
+		};
 	}
 
 	static forRootAsync(options: typeof ASYNC_OPTIONS_TYPE): DynamicModule {
