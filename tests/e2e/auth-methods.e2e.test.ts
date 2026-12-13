@@ -34,7 +34,6 @@ import {
 	OrgRoles,
 	Permissions,
 	Public,
-	RequireActiveOrg,
 	Roles,
 } from "../../src/index.ts";
 import { createTestApplication } from "../shared/http-adapter.ts";
@@ -118,21 +117,14 @@ class MethodsController {
 	}
 
 	@AuthMethods("session", "apiKey")
-	@RequireActiveOrg()
-	@Get("org-active")
-	orgActive(@Auth() auth: AuthContext<"session" | "apiKey">) {
+	@OrgPermissions({ task: ["read"] })
+	@Get("org-task-read")
+	orgTaskRead(@Auth() auth: AuthContext<"session" | "apiKey">) {
 		const organizationId =
 			auth.method === "apiKey"
 				? auth.key.referenceId
 				: auth.session.activeOrganizationId;
 		return { method: auth.method, organizationId };
-	}
-
-	@AuthMethods("session", "apiKey")
-	@OrgPermissions({ task: ["read"] })
-	@Get("org-task-read")
-	orgTaskRead(@Auth() auth: AuthContext<"session" | "apiKey">) {
-		return { method: auth.method };
 	}
 
 	@AuthMethods("session", "apiKey")
@@ -435,26 +427,18 @@ describe("auth methods e2e", () => {
 				},
 			});
 
-			// @RequireActiveOrg() accepts both active org sessions and org-owned keys
-			const sessionOrg = await get("/methods/org-active")
+			// @OrgPermissions() accepts both active org sessions and org-owned keys
+			const sessionOrg = await get("/methods/org-task-read")
 				.set("Cookie", orgCookie)
 				.expect(200);
 			expect(sessionOrg.body).toEqual({ method: "session", organizationId });
 
-			const keyOrg = await get("/methods/org-active")
+			const keyOrg = await get("/methods/org-task-read")
 				.set("x-api-key", orgKey.key)
 				.expect(200);
 			expect(keyOrg.body).toEqual({ method: "apiKey", organizationId });
 
-			// User-owned keys are not organization-scoped
-			await get("/methods/org-active")
-				.set("x-api-key", userKey.key)
-				.expect(403);
-
-			// @OrgPermissions() checks key scopes for org-owned keys
-			await get("/methods/org-task-read")
-				.set("x-api-key", orgKey.key)
-				.expect(200);
+			// Org-owned keys lacking the required permission and user-owned keys are denied
 			await get("/methods/org-task-create")
 				.set("x-api-key", orgKey.key)
 				.expect(403);

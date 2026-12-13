@@ -21,13 +21,11 @@ import {
 	ORG_ROLES_KEY,
 	PERMISSIONS_KEY,
 	PUBLIC_KEY,
-	REQUIRE_ACTIVE_ORG_KEY,
 	ROLES_KEY,
 } from "./symbols.ts";
 
 type Authorization = {
 	roles?: string[];
-	requireActiveOrg?: boolean;
 	orgRoles?: string[];
 	permissions?: PermissionCheck;
 	orgPermissions?: PermissionCheck;
@@ -61,7 +59,6 @@ export class AuthGuard implements CanActivate {
 		const auth = await this.authenticator.authenticate(context, methods);
 		const authorization: Authorization = {
 			roles: this.metadata(context, ROLES_KEY),
-			requireActiveOrg: this.metadata(context, REQUIRE_ACTIVE_ORG_KEY),
 			orgRoles: this.metadata(context, ORG_ROLES_KEY),
 			permissions: this.metadata(context, PERMISSIONS_KEY),
 			orgPermissions: this.metadata(context, ORG_PERMISSIONS_KEY),
@@ -96,24 +93,18 @@ export class AuthGuard implements CanActivate {
 
 	private async denialOf(
 		auth: Authenticated,
-		{
-			roles,
-			requireActiveOrg,
-			orgRoles,
-			permissions,
-			orgPermissions,
-		}: Authorization,
+		{ roles, orgRoles, permissions, orgPermissions }: Authorization,
 		context: ExecutionContext,
 	): Promise<string | null> {
 		if (roles && !this.hasRole(auth.user?.role, roles)) {
 			return "Insufficient permissions";
 		}
 
-		const needsOrganization = requireActiveOrg || orgRoles || orgPermissions;
+		const needsOrganization = orgRoles || orgPermissions;
 		if (needsOrganization) {
 			const orgDenial = await this.orgDenialOf(
 				auth,
-				{ requireActiveOrg, orgRoles, orgPermissions },
+				{ orgRoles, orgPermissions },
 				context,
 			);
 			if (orgDenial) return orgDenial;
@@ -132,10 +123,9 @@ export class AuthGuard implements CanActivate {
 	private async orgDenialOf(
 		auth: Authenticated,
 		{
-			requireActiveOrg,
 			orgRoles,
 			orgPermissions,
-		}: Pick<Authorization, "requireActiveOrg" | "orgRoles" | "orgPermissions">,
+		}: Pick<Authorization, "orgRoles" | "orgPermissions">,
 		context: ExecutionContext,
 	): Promise<string | null> {
 		if (auth.key) {
@@ -158,8 +148,7 @@ export class AuthGuard implements CanActivate {
 		}
 
 		const headers = await this.authenticator.credentials(context, auth);
-		const requiredRoles = orgRoles ?? (requireActiveOrg ? [] : undefined);
-		if (requiredRoles && !(await this.hasOrgRole(headers, requiredRoles))) {
+		if (orgRoles && !(await this.hasOrgRole(headers, orgRoles))) {
 			return "Insufficient permissions";
 		}
 

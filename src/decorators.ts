@@ -21,7 +21,6 @@ import {
 	ORG_ROLES_KEY,
 	PERMISSIONS_KEY,
 	PUBLIC_KEY,
-	REQUIRE_ACTIVE_ORG_KEY,
 	ROLES_KEY,
 } from "./symbols.ts";
 
@@ -57,13 +56,6 @@ export const AuthMethods = (
  */
 export const Roles = (roles: string[]): CustomDecorator<string> =>
 	SetMetadata(ROLES_KEY, roles);
-
-/**
- * Requires an active organization member session, or an organization-owned
- * API key (organization plugin).
- */
-export const RequireActiveOrg = (): CustomDecorator<string> =>
-	SetMetadata(REQUIRE_ACTIVE_ORG_KEY, true);
 
 /**
  * Requires an active organization member with one of the given roles

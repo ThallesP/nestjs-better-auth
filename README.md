@@ -207,16 +207,29 @@ These run after authentication and answer 403 when the caller does not qualify:
 @Roles(["admin"])                                // user.role (admin plugin)
 @Permissions({ project: ["create", "update"] })  // admin plugin access control
 
-@RequireActiveOrg()                              // active org member or org-owned API key
 @OrgRoles(["owner", "admin"])                    // organization plugin member role
 @OrgPermissions({ project: ["create"] })         // organization plugin access control
 ```
 
 - `@Roles()` and `@OrgRoles()` are separate on purpose: an organization admin is not a system admin.
-- `@RequireActiveOrg()` and `@OrgPermissions()` accept both an active organization member session and an organization-owned API key (`references: "organization"`, where `auth.key.referenceId` is the `organizationId`). User-owned API keys are denied with 403.
+- `@OrgPermissions()` accepts both an active organization member session and an organization-owned API key (`references: "organization"`, where `auth.key.referenceId` is the `organizationId`). User-owned API keys are denied with 403.
 - `@OrgPermissions()` checks the key's own `permissions` for an organization-owned API key, and `@Permissions()` checks the key's own `permissions` for any API key.
 - A key has no user or member role, so `@Roles()` and `@OrgRoles()` deny API keys.
 - On an `@OptionalAuth()` route that carries one of these, a caller who is not signed in gets 401.
+- If a route only needs an active organization member without a specific role or permission, check `auth.session.activeOrganizationId` / `authService.api.getActiveMember({ headers })`, or define a custom auth method so `@Auth()` injects a non-null `organizationId: string`:
+
+```ts
+// In AuthModule.forRoot({ auth, methods: { org: ... } })
+org: async ({ headers, getSession }: AuthMethodInput) => {
+  const session = await getSession();
+  if (!session?.session.activeOrganizationId) return null;
+
+  const member = await auth.api.getActiveMember({ headers }).catch(() => null);
+  if (!member) return null;
+
+  return { ...session, member, organizationId: member.organizationId };
+},
+```
 
 Example of a mixed session and organization API key route:
 
@@ -477,6 +490,7 @@ On Express and the Node adapter, Nest parses a JSON or form body before Better A
    | --- | --- |
    | `@AllowAnonymous()`, `@Optional()` | `@OptionalAuth()`, or `@Public()` to skip authentication |
    | `@Session() session: UserSession` | `@Auth() auth: AuthContext<"session">` |
+   | `@RequireActiveOrg()` | Check `auth.session.activeOrganizationId` / `getActiveMember`, or use a custom auth method |
    | `@UserHasPermission({ permission })` | `@Permissions(permission)` |
    | `@MemberHasPermission({ permissions })` | `@OrgPermissions(permissions)` |
 
