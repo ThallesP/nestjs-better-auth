@@ -38,6 +38,7 @@ export class Authenticator {
 	private readonly methods: AuthMethodMap;
 	private readonly apiKeyHeader: string;
 	private readonly sessionReads = new WeakMap<object, SessionReads>();
+	private readonly sessionCredentials = new WeakMap<object, Credential>();
 
 	constructor(
 		@Inject(MODULE_OPTIONS_TOKEN)
@@ -73,7 +74,12 @@ export class Authenticator {
 			if (!method) throw this.unknownMethod(name);
 
 			const authenticated = await method(input);
-			if (authenticated) return { ...authenticated, method: name };
+			if (authenticated) {
+				const result: Authenticated = { ...authenticated, method: name };
+				const credential = this.sessionCredentials.get(authenticated);
+				if (credential) this.sessionCredentials.set(result, credential);
+				return result;
+			}
 		}
 
 		return null;
@@ -83,10 +89,12 @@ export class Authenticator {
 	 * The request headers reduced to the credential the method authenticated
 	 * with, so a later Better Auth call resolves the same caller.
 	 */
-	async credentials(context: ExecutionContext, { method }: Authenticated) {
+	async credentials(context: ExecutionContext, auth: Authenticated) {
 		const headers = await this.headers(context);
-		if (method === "session") return this.only(headers, "cookie");
-		if (method === "bearer") return this.only(headers, "authorization");
+		const credential = this.sessionCredentials.get(auth);
+		if (credential) return this.only(headers, credential);
+		if (auth.method === "session") return this.only(headers, "cookie");
+		if (auth.method === "bearer") return this.only(headers, "authorization");
 
 		return headers;
 	}
@@ -100,7 +108,9 @@ export class Authenticator {
 	private only(headers: Headers, credential: Credential) {
 		const credentials = new Headers(headers);
 		credentials.delete(credential === "cookie" ? "authorization" : "cookie");
-		credentials.delete(this.apiKeyHeader);
+		if (this.apiKeyHeader.toLowerCase() !== credential) {
+			credentials.delete(this.apiKeyHeader);
+		}
 
 		return credentials;
 	}
@@ -193,7 +203,10 @@ export class Authenticator {
 
 		reads[credential] ??= this.fetchSession(input, credential);
 
-		return reads[credential];
+		const session = await reads[credential];
+		if (session) this.sessionCredentials.set(session, credential);
+
+		return session;
 	}
 
 	private async fetchSession(

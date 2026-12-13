@@ -10,7 +10,7 @@ import {
 
 type ParsedRequest = IncomingMessage & {
 	originalUrl?: string;
-	body?: Record<string, string> | string;
+	body?: Record<string, string | string[]> | string;
 	rawBody?: Buffer;
 };
 
@@ -111,7 +111,17 @@ export class AuthHandler {
 		);
 		if (!isForm) return;
 
-		req.body = new URLSearchParams(req.body).toString();
+		if (typeof req.body === "string") return;
+
+		const params = new URLSearchParams();
+		for (const [key, value] of Object.entries(req.body)) {
+			if (Array.isArray(value)) {
+				for (const item of value) params.append(key, item);
+			} else {
+				params.append(key, value);
+			}
+		}
+		req.body = params.toString();
 	}
 
 	private run(

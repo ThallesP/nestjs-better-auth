@@ -21,6 +21,7 @@ import {
 	ORG_ROLES_KEY,
 	PERMISSIONS_KEY,
 	PUBLIC_KEY,
+	REQUIRE_ACTIVE_ORG_KEY,
 	ROLES_KEY,
 } from "./symbols.ts";
 
@@ -62,7 +63,7 @@ export const Roles = (roles: string[]): CustomDecorator<string> =>
  * API key (organization plugin).
  */
 export const RequireActiveOrg = (): CustomDecorator<string> =>
-	SetMetadata(ORG_ROLES_KEY, []);
+	SetMetadata(REQUIRE_ACTIVE_ORG_KEY, true);
 
 /**
  * Requires an active organization member with one of the given roles
@@ -127,15 +128,16 @@ export type UserHasPermissionOptions = {
  */
 export const UserHasPermission = ({
 	permission,
-	permissions = permission,
+	permissions,
 	...subject
 }: UserHasPermissionOptions): CustomDecorator<string> => {
-	if (!permissions) {
+	const resolved = permission ?? permissions;
+	if (!resolved) {
 		throw new Error(
 			"UserHasPermission: Either 'permission' or 'permissions' must be provided",
 		);
 	}
-	return SetMetadata(PERMISSIONS_KEY, { ...subject, permissions });
+	return SetMetadata(PERMISSIONS_KEY, { ...subject, permissions: resolved });
 };
 
 /**

@@ -9,7 +9,13 @@ async function bootstrap() {
 	const app = await NestFactory.create<NestFastifyApplication>(
 		AppModule,
 		new FastifyAdapter(),
-		{ cors: { origin: ["http://localhost:5173"], credentials: true } },
+		{
+			cors: {
+				origin: ["http://localhost:5173"],
+				methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"],
+				credentials: true,
+			},
+		},
 	);
 
 	const port = process.env.PORT ?? 5555;
