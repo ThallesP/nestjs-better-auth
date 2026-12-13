@@ -7,8 +7,7 @@ import {
 	ResolveField,
 	Resolver,
 } from "@nestjs/graphql";
-import { AllowAnonymous, OptionalAuth, Roles } from "../../src/decorators.ts";
-import { Session } from "../../src/decorators.ts";
+import { Auth, OptionalAuth, Public, Roles } from "../../src/decorators.ts";
 import type { UserSession } from "../../src/index.ts";
 
 @ObjectType()
@@ -28,7 +27,7 @@ class OptionalAuthenticatedResult {
 
 @Resolver()
 export class TestResolver {
-	@AllowAnonymous()
+	@Public()
 	@Query(() => String)
 	publicHello(): string {
 		return "ok";
@@ -36,7 +35,7 @@ export class TestResolver {
 
 	@OptionalAuth()
 	@Query(() => OptionalAuthenticatedResult)
-	optionalAuthenticated(@Session() session: UserSession) {
+	optionalAuthenticated(@Auth() session: UserSession) {
 		return {
 			authenticated: !!session,
 			userId: session?.user?.id,
@@ -56,7 +55,7 @@ export class TestResolver {
 	}
 
 	@Query(() => ProtectedUserIdResult)
-	protectedUserId(@Session() session: UserSession) {
+	protectedUserId(@Auth() session: UserSession) {
 		return {
 			userId: session?.user?.id,
 		};

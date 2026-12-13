@@ -8,7 +8,7 @@ import { admin } from "better-auth/plugins/admin";
 import { createAccessControl } from "better-auth/plugins/access";
 import { betterAuth } from "better-auth";
 import { AuthModule } from "../../src/index.ts";
-import { MemberHasPermission } from "../../src/decorators.ts";
+import { OrgPermissions } from "../../src/decorators.ts";
 import type { AuthModuleOptions } from "../../src/index.ts";
 import { Request } from "@nestjs/common";
 import { createTestApplication } from "../shared/http-adapter.ts";
@@ -79,51 +79,49 @@ function createTestAuthWithOrganizationAccessControl() {
 // Test controller with various member permission checks
 @Controller("member-permission-test")
 class MemberPermissionTestController {
-	@MemberHasPermission({ permissions: { project: ["create", "update"] } })
+	@OrgPermissions({ project: ["create", "update"] })
 	@Get("project-create-update")
 	projectCreateUpdate(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({ permissions: { project: ["create"] } })
+	@OrgPermissions({ project: ["create"] })
 	@Get("project-create-only")
 	projectCreateOnly(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({ permissions: { project: ["delete"] } })
+	@OrgPermissions({ project: ["delete"] })
 	@Get("project-delete")
 	projectDelete(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({
-		permissions: { project: ["create"], sale: ["create"] },
-	})
+	@OrgPermissions({ project: ["create"], sale: ["create"] })
 	@Get("multi-resource")
 	multiResource(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({ permissions: { project: ["share"] } })
+	@OrgPermissions({ project: ["share"] })
 	@Get("project-share")
 	projectShare(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({ permissions: { organization: ["update"] } })
+	@OrgPermissions({ organization: ["update"] })
 	@Get("org-update")
 	orgUpdate(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({ permissions: { organization: ["delete"] } })
+	@OrgPermissions({ organization: ["delete"] })
 	@Get("org-delete")
 	orgDelete(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@MemberHasPermission({ permissions: { project: ["read"] } })
+	@OrgPermissions({ project: ["read"] })
 	@Get("project-read")
 	projectRead(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };

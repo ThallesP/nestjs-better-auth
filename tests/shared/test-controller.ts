@@ -1,7 +1,6 @@
 import { Body, Controller, Get, Post, Request } from "@nestjs/common";
 import {
 	OptionalAuth,
-	AllowAnonymous,
 	Public,
 	RequireActiveOrg,
 	Roles,
@@ -18,7 +17,7 @@ export class TestController {
 		return { user: req.user };
 	}
 
-	@AllowAnonymous()
+	@Public()
 	@Get("public")
 	public() {
 		return { ok: true };
@@ -36,7 +35,7 @@ export class TestController {
 		return { authenticated: !!req.user, session: req.session };
 	}
 
-	@AllowAnonymous()
+	@Public()
 	@Post("echo-body")
 	echoBody(@Request() req: { body?: unknown; rawBody?: Buffer }) {
 		return {
@@ -87,7 +86,7 @@ export class TestController {
 		return { user: req.user };
 	}
 
-	@AllowAnonymous()
+	@Public()
 	@Post("raw-body")
 	rawBody(@Request() req: ExpressRequest & { rawBody?: Buffer }) {
 		return {
@@ -97,7 +96,7 @@ export class TestController {
 		};
 	}
 
-	@AllowAnonymous()
+	@Public()
 	@Post("json-body")
 	jsonBody(@Body() body: unknown) {
 		return {
@@ -106,7 +105,7 @@ export class TestController {
 		};
 	}
 
-	@AllowAnonymous()
+	@Public()
 	@Post("form-body")
 	formBody(@Body() body: unknown) {
 		return {

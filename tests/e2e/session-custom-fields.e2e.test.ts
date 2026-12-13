@@ -13,7 +13,7 @@ import { betterAuth } from "better-auth";
 import { bearer } from "better-auth/plugins/bearer";
 import { username } from "better-auth/plugins/username";
 import { admin } from "better-auth/plugins/admin";
-import { Session } from "../../src/decorators.ts";
+import { Auth } from "../../src/decorators.ts";
 import { AuthModule, AuthService } from "../../src/index.ts";
 import {
 	createTestHttpAdapter,
@@ -40,7 +40,7 @@ class SessionTestController {
 	) {}
 
 	@Get("session")
-	getSession(@Session() session: UserSession<AuthWithUsername>) {
+	getSession(@Auth() session: UserSession<AuthWithUsername>) {
 		return {
 			user: session?.user,
 			session: session?.session,
@@ -49,7 +49,7 @@ class SessionTestController {
 
 	@Get("compare")
 	async compareSessionSources(
-		@Session() session: UserSession<AuthWithUsername>,
+		@Auth() session: UserSession<AuthWithUsername>,
 		@Req() req: { headers: Record<string, string | string[] | undefined> },
 	) {
 		const apiSession = await this.authService.api.getSession({

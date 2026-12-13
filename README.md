@@ -471,7 +471,7 @@ On Express and the Node adapter, Nest parses a JSON or form body before Better A
 2. The module no longer sets CORS from `trustedOrigins`. Call `app.enableCors({ origin, credentials: true })` and remove `disableTrustedOriginsCors`.
 3. `disableControllers` is now `disableHandler`, and it goes in the module options.
 4. `@Public()` no longer reads the session. Routes that were public but still used the session should use `@OptionalAuth()`.
-5. Replace the deprecated names when convenient; they keep working in v3:
+5. Replace the removed v2 decorators:
 
    | v2 | v3 |
    | --- | --- |

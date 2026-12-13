@@ -7,7 +7,7 @@ import { admin } from "better-auth/plugins/admin";
 import { createAccessControl } from "better-auth/plugins/access";
 import { betterAuth } from "better-auth";
 import { AuthModule } from "../../src/index.ts";
-import { UserHasPermission } from "../../src/decorators.ts";
+import { Permissions, Roles } from "../../src/decorators.ts";
 import type { AuthModuleOptions } from "../../src/index.ts";
 import { Request } from "@nestjs/common";
 import { createTestApplication } from "../shared/http-adapter.ts";
@@ -71,54 +71,50 @@ function createTestAuthWithAccessControl() {
 // Test controller with various permission checks
 @Controller("permission-test")
 class PermissionTestController {
-	@UserHasPermission({ permission: { project: ["create", "update"] } })
+	@Permissions({ project: ["create", "update"] })
 	@Get("project-create-update")
 	projectCreateUpdate(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({ permission: { project: ["create"] } })
+	@Permissions({ project: ["create"] })
 	@Get("project-create-only")
 	projectCreateOnly(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({ permission: { project: ["delete"] } })
+	@Permissions({ project: ["delete"] })
 	@Get("project-delete")
 	projectDelete(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({
-		permissions: { project: ["create"], sale: ["create"] },
-	})
+	@Permissions({ project: ["create"], sale: ["create"] })
 	@Get("multi-resource")
 	multiResource(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({
-		role: "projectAdmin",
-		permission: { project: ["delete"] },
-	})
+	@Roles(["projectAdmin"])
+	@Permissions({ project: ["delete"] })
 	@Get("role-permission-check")
 	rolePermissionCheck(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({ permission: { project: ["share"] } })
+	@Permissions({ project: ["share"] })
 	@Get("project-share")
 	projectShare(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({ permission: { user: ["ban"] } })
+	@Permissions({ user: ["ban"] })
 	@Get("user-ban")
 	userBan(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };
 	}
 
-	@UserHasPermission({ permission: { project: ["read"] } })
+	@Permissions({ project: ["read"] })
 	@Get("project-read")
 	projectRead(@Request() req: { user?: unknown }) {
 		return { user: req.user, message: "success" };

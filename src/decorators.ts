@@ -82,7 +82,7 @@ export const OrgRoles = (roles: string[]): CustomDecorator<string> =>
  */
 export const Permissions = (
 	permissions: PermissionCheck,
-): CustomDecorator<string> => SetMetadata(PERMISSIONS_KEY, { permissions });
+): CustomDecorator<string> => SetMetadata(PERMISSIONS_KEY, permissions);
 
 /**
  * Requires the member of the active organization to hold the permissions
@@ -100,73 +100,6 @@ export const Auth: ReturnType<typeof createParamDecorator> =
 		async (_data: unknown, context: ExecutionContext): Promise<unknown> => {
 			const request = await getRequestFromContext(context);
 			return request.auth;
-		},
-	);
-
-/**
- * @deprecated Use `OptionalAuth()`, or `Public()` to skip authentication.
- */
-export const AllowAnonymous = OptionalAuth;
-
-/**
- * @deprecated Use `OptionalAuth()` instead.
- */
-export const Optional = OptionalAuth;
-
-/**
- * @deprecated Use `Permissions()` instead.
- */
-export type UserHasPermissionOptions = {
-	userId?: string;
-	role?: string;
-	permission?: PermissionCheck;
-	permissions?: PermissionCheck;
-};
-
-/**
- * @deprecated Use `Permissions()` instead.
- */
-export const UserHasPermission = ({
-	permission,
-	permissions,
-	...subject
-}: UserHasPermissionOptions): CustomDecorator<string> => {
-	const resolved = permission ?? permissions;
-	if (!resolved) {
-		throw new Error(
-			"UserHasPermission: Either 'permission' or 'permissions' must be provided",
-		);
-	}
-	return SetMetadata(PERMISSIONS_KEY, { ...subject, permissions: resolved });
-};
-
-/**
- * @deprecated Use `OrgPermissions()` instead.
- */
-export type MemberHasPermissionOptions = {
-	permissions: PermissionCheck;
-};
-
-/**
- * @deprecated Use `OrgPermissions()` instead.
- */
-export const MemberHasPermission = ({
-	permissions,
-}: MemberHasPermissionOptions): CustomDecorator<string> => {
-	if (!permissions) {
-		throw new Error("MemberHasPermission: 'permissions' must be provided");
-	}
-	return OrgPermissions(permissions);
-};
-
-/**
- * @deprecated Use `Auth()` instead.
- */
-export const Session: ReturnType<typeof createParamDecorator> =
-	createParamDecorator(
-		async (_data: unknown, context: ExecutionContext): Promise<unknown> => {
-			const request = await getRequestFromContext(context);
-			return request.session;
 		},
 	);
 

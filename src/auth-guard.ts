@@ -25,17 +25,11 @@ import {
 	ROLES_KEY,
 } from "./symbols.ts";
 
-type UserPermissions = {
-	userId?: string;
-	role?: string;
-	permissions: PermissionCheck;
-};
-
 type Authorization = {
 	roles?: string[];
 	requireActiveOrg?: boolean;
 	orgRoles?: string[];
-	permissions?: UserPermissions;
+	permissions?: PermissionCheck;
 	orgPermissions?: PermissionCheck;
 };
 
@@ -215,15 +209,16 @@ export class AuthGuard implements CanActivate {
 	private async hasPermissions(
 		auth: Authenticated,
 		headers: Headers,
-		{ userId = auth.user?.id, role, permissions }: UserPermissions,
+		permissions: PermissionCheck,
 	) {
 		if (auth.key) return this.keyAllows(auth.key.permissions, permissions);
+		const userId = auth.user?.id;
 		if (!userId) return false;
 
 		const { api } = this.options.auth;
 		const { success } = await api.userHasPermission({
 			headers: auth.session ? headers : undefined,
-			body: { userId, role, permissions },
+			body: { userId, permissions },
 		});
 
 		return success;

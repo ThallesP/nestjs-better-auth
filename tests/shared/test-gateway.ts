@@ -7,9 +7,9 @@ import {
 import { from, map, Observable } from "rxjs";
 import { Namespace } from "socket.io";
 import {
-	AllowAnonymous,
+	Auth,
 	OptionalAuth,
-	Session,
+	Public,
 	type UserSession,
 } from "../../src/index.ts";
 import { UseGuards } from "@nestjs/common";
@@ -33,7 +33,7 @@ export class TestGateway {
 	public static readonly OPTIONAL = "optional";
 
 	@SubscribeMessage(TestGateway.ANONYMOUS)
-	@AllowAnonymous()
+	@Public()
 	handleHello(): Observable<WsResponse<string>> {
 		return from(TestGateway.RESPONSE.split("")).pipe(
 			map((char) => ({ event: TestGateway.ANONYMOUS, data: char })),
@@ -42,7 +42,7 @@ export class TestGateway {
 
 	@SubscribeMessage(TestGateway.PROTECTED)
 	handleProtected(
-		@Session() session: UserSession,
+		@Auth() session: UserSession,
 	): Observable<WsResponse<string>> {
 		return from(session.user.name.split("")).pipe(
 			map((char) => ({ event: TestGateway.PROTECTED, data: char })),
@@ -52,7 +52,7 @@ export class TestGateway {
 	@OptionalAuth()
 	@SubscribeMessage(TestGateway.OPTIONAL)
 	handleOptionalAuth(
-		@Session() session: UserSession,
+		@Auth() session: UserSession,
 	): Observable<WsResponse<string>> {
 		const message = session
 			? `Hello authenticated user: ${session.user.name}`
