@@ -29,6 +29,12 @@ export type AuthModuleOptions = {
 	 */
 	apiKeyHeader?: string;
 	/**
+	 * The `configId` of every API key configuration with
+	 * `references: "organization"`. Only their keys count as organization-owned.
+	 * @default []
+	 */
+	orgApiKeyConfigIds?: string[];
+	/**
 	 * Do not serve the Better Auth routes from this application.
 	 */
 	disableHandler?: boolean;

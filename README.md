@@ -100,6 +100,7 @@ export class PostsController {
 
 - `@Public()` skips authentication. Better Auth is not called at all, so the route keeps working when the session store is down and `@Auth()` is always `undefined`. Use it for health checks and webhooks.
 - `@OptionalAuth()` authenticates when it can and lets the request through when it cannot.
+- On a `@Public()` controller, a handler with an auth decorator of its own (`@Roles()`, `@AuthMethods()`, `@OptionalAuth()`...) is authenticated.
 
 Neither is related to Better Auth's `anonymous` plugin, which signs guests in as real users (see [Auth Methods](#auth-methods)).
 
@@ -213,6 +214,7 @@ These run after authentication and answer 403 when the caller does not qualify:
 
 - `@Roles()` and `@OrgRoles()` are separate on purpose: an organization admin is not a system admin.
 - `@OrgPermissions()` accepts both an active organization member session and an organization-owned API key (`references: "organization"`, where `auth.key.referenceId` is the `organizationId`). User-owned API keys are denied with 403.
+- A key is organization-owned when its `configId` is in the module's `orgApiKeyConfigIds`. List there every API key configuration with `references: "organization"`; without it every API key is denied on these routes.
 - `@OrgPermissions()` checks the key's own `permissions` for an organization-owned API key, and `@Permissions()` checks the key's own `permissions` for any API key.
 - A key has no user or member role, so `@Roles()` and `@OrgRoles()` deny API keys.
 - On an `@OptionalAuth()` route that carries one of these, a caller who is not signed in gets 401.
@@ -326,6 +328,8 @@ import { auth } from "./auth";
 })
 export class AppModule {}
 ```
+
+A hook's return value works as in Better Auth: a `@BeforeHook` can return `{ context }` to change the request, or a response to answer it. The hooks set in `betterAuth(...)` run first and keep theirs.
 
 ### Database Hook Decorators
 
@@ -452,6 +456,7 @@ AuthModule.forRoot({
   methods: { /* your own auth methods */ },
   defaultMethods: ["session", "apiKey"],
   apiKeyHeader: "x-api-key",
+  orgApiKeyConfigIds: ["org"],
   disableHandler: false,
   middleware: (req, res, next) => next(),
   isGlobal: true,
@@ -465,6 +470,7 @@ AuthModule.forRoot({
 | `methods` | none | Your own auth methods, by name. |
 | `defaultMethods` | `["session"]` | The methods a route accepts without `@AuthMethods()`. |
 | `apiKeyHeader` | `"x-api-key"` | The header the `"apiKey"` method reads. Set it when the plugin uses another one. |
+| `orgApiKeyConfigIds` | `[]` | The `configId` of every API key configuration with `references: "organization"`. Only their keys pass `@OrgPermissions()`. |
 | `disableHandler` | `false` | Do not serve the Better Auth routes from this application, for services that only guard routes. |
 | `middleware` | none | `(req, res, next)` around the Better Auth handler, for request-scoped libraries such as MikroORM's `RequestContext`. Not supported on Hono. |
 | `isGlobal` | `true` | Register the module globally. |

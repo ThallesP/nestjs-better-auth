@@ -39,6 +39,14 @@ type Authorization = {
 export class AuthGuard implements CanActivate {
 	private static readonly CONTEXT_TYPES = ["http", "graphql", "ws"];
 	private static readonly NOT_MEMBER_STATUSES = [401, 403];
+	private static readonly AUTH_KEYS = [
+		AUTH_METHODS_KEY,
+		OPTIONAL_KEY,
+		ROLES_KEY,
+		ORG_ROLES_KEY,
+		PERMISSIONS_KEY,
+		ORG_PERMISSIONS_KEY,
+	];
 
 	constructor(
 		@Inject(Reflector)
@@ -51,7 +59,7 @@ export class AuthGuard implements CanActivate {
 
 	async canActivate(context: ExecutionContext): Promise<boolean> {
 		if (!AuthGuard.CONTEXT_TYPES.includes(context.getType())) return true;
-		if (this.metadata<boolean>(context, PUBLIC_KEY)) return true;
+		if (this.isPublic(context)) return true;
 
 		const { defaultMethods } = this.authenticator;
 		const methods =
@@ -82,6 +90,18 @@ export class AuthGuard implements CanActivate {
 		if (denial) throw await this.forbidden(context, denial);
 
 		return true;
+	}
+
+	private isPublic(context: ExecutionContext) {
+		const handler = context.getHandler();
+		if (this.reflector.get<boolean>(PUBLIC_KEY, handler)) return true;
+		if (!this.reflector.get<boolean>(PUBLIC_KEY, context.getClass())) {
+			return false;
+		}
+
+		return AuthGuard.AUTH_KEYS.every(
+			(key) => this.reflector.get(key, handler) === undefined,
+		);
 	}
 
 	private metadata<T>(context: ExecutionContext, key: string) {
@@ -162,14 +182,19 @@ export class AuthGuard implements CanActivate {
 		return null;
 	}
 
-	private async isOrganizationKey(key: NonNullable<Authenticated["key"]>) {
-		if (!key.referenceId) return false;
+	private async isOrganizationKey({
+		configId,
+		referenceId,
+	}: NonNullable<Authenticated["key"]>) {
+		const { orgApiKeyConfigIds = [] } = this.options;
+		if (!orgApiKeyConfigIds.includes(configId ?? "default")) return false;
+		if (!referenceId) return false;
 
 		const { adapter } = await this.options.auth.$context;
 		const organization = await adapter
 			.findOne({
 				model: "organization",
-				where: [{ field: "id", value: key.referenceId }],
+				where: [{ field: "id", value: referenceId }],
 			})
 			.catch(() => null);
 

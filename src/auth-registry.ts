@@ -65,6 +65,7 @@ export type PermissionCheck = Record<string, string[]>;
 
 export type ApiKeyRecord = {
 	id: string;
+	configId: string;
 	referenceId: string;
 	permissions?: PermissionCheck | null;
 	metadata?: Record<string, unknown> | null;

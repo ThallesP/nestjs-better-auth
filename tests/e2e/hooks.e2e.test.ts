@@ -3,7 +3,8 @@ import request from "supertest";
 import { faker } from "@faker-js/faker";
 import { Module, Injectable, type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
-import { betterAuth } from "better-auth";
+import { type BetterAuthOptions, betterAuth } from "better-auth";
+import { createAuthMiddleware } from "better-auth/api";
 import { bearer } from "better-auth/plugins/bearer";
 import {
 	AuthModule,
@@ -111,6 +112,157 @@ describe("hooks e2e", () => {
 			.expect(200);
 
 		expect(tracker.afterCalls).toBe(before + 1);
+	});
+});
+
+describe("hooks chained on configured hooks", () => {
+	@Hook()
+	@Injectable()
+	class SignUpHooks {
+		constructor(private readonly tracker: HookTrackerService) {}
+
+		@BeforeHook("/sign-up/email")
+		async before(ctx: AuthHookContext) {
+			this.tracker.markBefore();
+			if (ctx.body.name !== "Renamed by Nest") return;
+
+			return { context: { body: { ...ctx.body, name: "Nest" } } };
+		}
+
+		@AfterHook("/sign-up/email")
+		async after(_ctx: AuthHookContext) {
+			this.tracker.markAfter();
+		}
+	}
+
+	async function createApp(hooks: NonNullable<BetterAuthOptions["hooks"]>) {
+		const auth = betterAuth({
+			basePath: "/api/auth",
+			emailAndPassword: { enabled: true },
+			plugins: [bearer()],
+			hooks,
+		});
+
+		@Module({
+			imports: [AuthModule.forRoot({ auth })],
+			providers: [HookTrackerService, SignUpHooks],
+		})
+		class AppModule {}
+
+		const moduleRef = await Test.createTestingModule({
+			imports: [AppModule],
+		}).compile();
+
+		return createTestNestApplication(moduleRef);
+	}
+
+	const signUp = (app: INestApplication, name: string) =>
+		request(app.getHttpServer())
+			.post("/api/auth/sign-up/email")
+			.set("Content-Type", "application/json")
+			.send({
+				name,
+				email: faker.internet.email(),
+				password: faker.internet.password({ length: 10 }),
+			});
+
+	it("should keep the context a configured before hook returns", async () => {
+		const app = await createApp({
+			before: createAuthMiddleware(async (ctx) => ({
+				context: { body: { ...ctx.body, name: "Configured" } },
+			})),
+		});
+
+		const response = await signUp(app, "Chosen").expect(200);
+
+		expect(response.body.user.name).toBe("Configured");
+		expect(app.get(HookTrackerService).beforeCalls).toBe(1);
+		await app.close();
+	});
+
+	it("should apply the context a @BeforeHook returns", async () => {
+		const app = await createApp({});
+
+		const response = await signUp(app, "Renamed by Nest").expect(200);
+
+		expect(response.body.user.name).toBe("Nest");
+		await app.close();
+	});
+
+	it("should merge the contexts of a configured hook and a @BeforeHook", async () => {
+		const app = await createApp({
+			before: createAuthMiddleware(async (ctx) => ({
+				context: {
+					body: { ...ctx.body, name: "Renamed by Nest", image: "configured" },
+				},
+			})),
+		});
+
+		const response = await signUp(app, "Chosen").expect(200);
+
+		expect(response.body.user).toMatchObject({
+			name: "Nest",
+			image: "configured",
+		});
+		await app.close();
+	});
+
+	it("should stop at the response a configured before hook returns", async () => {
+		const app = await createApp({
+			before: createAuthMiddleware(async (ctx) =>
+				ctx.json({ blocked: true }, { status: 403 }),
+			),
+		});
+
+		const response = await signUp(app, "Chosen");
+
+		expect(response.status).toBe(403);
+		expect(response.body).toEqual({ blocked: true });
+		expect(app.get(HookTrackerService).beforeCalls).toBe(0);
+		await app.close();
+	});
+
+	it("should keep the headers and cookies a configured hook sets", async () => {
+		const app = await createApp({
+			before: createAuthMiddleware(async (ctx) => {
+				ctx.setHeader("x-configured", "before");
+				ctx.setCookie("configured", "before");
+			}),
+			after: createAuthMiddleware(async (ctx) => {
+				ctx.setCookie("configured-after", "after");
+			}),
+		});
+
+		const response = await signUp(app, "Chosen").expect(200);
+		const cookies = response.get("Set-Cookie") ?? [];
+
+		expect(response.headers["x-configured"]).toBe("before");
+		expect(cookies.some((cookie) => cookie.startsWith("configured="))).toBe(
+			true,
+		);
+		expect(
+			cookies.some((cookie) => cookie.startsWith("configured-after=")),
+		).toBe(true);
+		expect(cookies.some((cookie) => cookie.includes("session_token"))).toBe(
+			true,
+		);
+		await app.close();
+	});
+
+	it("should keep the response a configured after hook returns", async () => {
+		const app = await createApp({
+			after: createAuthMiddleware(async (ctx) => {
+				if (ctx.path !== "/sign-up/email") return;
+
+				return ctx.json({ replaced: true });
+			}),
+		});
+
+		const response = await signUp(app, "Chosen").expect(200);
+
+		expect(response.body).toEqual({ replaced: true });
+		expect(app.get(HookTrackerService).afterCalls).toBe(1);
+		await app.close();
 	});
 });
 

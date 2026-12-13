@@ -202,11 +202,29 @@ class MethodsController {
 	}
 }
 
-function createAuth() {
+@Public()
+@Controller("public-methods")
+class PublicController {
+	@Get("open")
+	open() {
+		return { ok: true };
+	}
+
+	@Roles(["admin"])
+	@Get("admin")
+	admin() {
+		return { ok: true };
+	}
+}
+
+type AuthOptions = Parameters<typeof betterAuth>[0];
+
+function createAuth(advanced?: AuthOptions["advanced"]) {
 	return betterAuth({
 		baseURL: "http://localhost:3000",
 		basePath: "/api/auth",
 		emailAndPassword: { enabled: true },
+		advanced,
 		plugins: [
 			bearer(),
 			anonymous(),
@@ -232,12 +250,22 @@ function createAuth() {
 	});
 }
 
-async function createApp(options?: Omit<AuthModuleOptions, "auth">) {
-	const auth = createAuth();
+async function createApp(
+	options?: Omit<AuthModuleOptions, "auth">,
+	advanced?: AuthOptions["advanced"],
+) {
+	const auth = createAuth(advanced);
 
 	@Module({
-		imports: [AuthModule.forRoot({ auth, methods, ...options })],
-		controllers: [MethodsController],
+		imports: [
+			AuthModule.forRoot({
+				auth,
+				methods,
+				orgApiKeyConfigIds: ["org"],
+				...options,
+			}),
+		],
+		controllers: [MethodsController, PublicController],
 	})
 	class AppModule {}
 
@@ -277,6 +305,17 @@ describe("auth methods e2e", () => {
 
 	afterAll(async () => {
 		await app.close();
+	});
+
+	describe("@Public() on a controller", () => {
+		it("should open the handlers without auth decorators", async () => {
+			await get("/public-methods/open").expect(200);
+		});
+
+		it("should keep a handler's own @Roles()", async () => {
+			await get("/public-methods/admin").expect(401);
+			await get("/public-methods/admin").set("Cookie", cookie).expect(403);
+		});
 	});
 
 	describe("default methods", () => {
@@ -449,6 +488,89 @@ describe("auth methods e2e", () => {
 			// @OrgRoles([...]) requires a member role, so keys are denied
 			await get("/methods/org-owner").set("Cookie", orgCookie).expect(200);
 			await get("/methods/org-owner").set("x-api-key", orgKey.key).expect(403);
+		});
+
+		it("should not take a user-owned key for an organization's when their ids are equal", async () => {
+			const nextIds: Record<string, number> = {};
+			const serial = await createApp(undefined, {
+				database: {
+					generateId: ({ model }) => {
+						nextIds[model] = (nextIds[model] ?? 0) + 1;
+						return String(nextIds[model]);
+					},
+				},
+			});
+			const outsider = await serial.auth.api.signUpEmail({
+				body: {
+					name: "Outsider",
+					email: "outsider@example.com",
+					password: "password123",
+				},
+			});
+			const owner = await serial.auth.api.signUpEmail({
+				body: {
+					name: "Owner",
+					email: "owner@example.com",
+					password: "password123",
+				},
+			});
+			const org = await serial.auth.api.createOrganization({
+				body: { name: "Acme", slug: "acme" },
+				headers: new Headers({ Authorization: `Bearer ${owner.token}` }),
+			});
+			const userKey = await serial.auth.api.createApiKey({
+				body: { userId: outsider.user.id, permissions: { task: ["read"] } },
+			});
+			const orgKey = await serial.auth.api.createApiKey({
+				body: {
+					configId: "org",
+					organizationId: org.id,
+					userId: owner.user.id,
+					permissions: { task: ["read"] },
+				},
+			});
+			const getSerial = (path: string) =>
+				request(serial.app.getHttpServer()).get(path);
+
+			expect(outsider.user.id).toBe(org.id);
+			await getSerial("/methods/org-task-read")
+				.set("x-api-key", userKey.key)
+				.expect(403);
+			await getSerial("/methods/org-task-read")
+				.set("x-api-key", orgKey.key)
+				.expect(200);
+
+			await serial.app.close();
+		});
+
+		it("should not take any key for an organization's without orgApiKeyConfigIds", async () => {
+			const unconfigured = await createApp({ orgApiKeyConfigIds: undefined });
+			const owner = await unconfigured.auth.api.signUpEmail({
+				body: {
+					name: "Owner",
+					email: "owner@example.com",
+					password: "password123",
+				},
+			});
+			const org = await unconfigured.auth.api.createOrganization({
+				body: { name: "Acme", slug: "acme" },
+				headers: new Headers({ Authorization: `Bearer ${owner.token}` }),
+			});
+			const orgKey = await unconfigured.auth.api.createApiKey({
+				body: {
+					configId: "org",
+					organizationId: org.id,
+					userId: owner.user.id,
+					permissions: { task: ["read"] },
+				},
+			});
+
+			await request(unconfigured.app.getHttpServer())
+				.get("/methods/org-task-read")
+				.set("x-api-key", orgKey.key)
+				.expect(403);
+
+			await unconfigured.app.close();
 		});
 
 		it("should read the key from a custom header", async () => {
