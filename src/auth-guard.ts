@@ -123,6 +123,14 @@ const AuthContextErrorMap: Record<
  */
 @Injectable()
 export class AuthGuard implements CanActivate {
+	private static readonly AUTHORIZATION_KEYS = [
+		"ROLES",
+		"REQUIRE_ACTIVE_ORG",
+		"ORG_ROLES",
+		"USER_HAS_PERMISSION",
+		"MEMBER_HAS_PERMISSION",
+	];
+
 	constructor(
 		@Inject(Reflector)
 		private readonly reflector: Reflector,
@@ -148,19 +156,21 @@ export class AuthGuard implements CanActivate {
 		request.session = session;
 		request.user = session?.user ?? null; // useful for observability tools like Sentry
 
-		const isPublic = this.reflector.getAllAndOverride<boolean>("PUBLIC", [
-			context.getHandler(),
-			context.getClass(),
-		]);
-
-		if (isPublic) return true;
+		if (this.isPublic(context)) return true;
 
 		const isOptional = this.reflector.getAllAndOverride<boolean>("OPTIONAL", [
 			context.getHandler(),
 			context.getClass(),
 		]);
+		const hasAuthorization = AuthGuard.AUTHORIZATION_KEYS.some(
+			(key) =>
+				this.reflector.getAllAndOverride(key, [
+					context.getHandler(),
+					context.getClass(),
+				]) !== undefined,
+		);
 
-		if (!session && isOptional) return true;
+		if (!session && isOptional && !hasAuthorization) return true;
 
 		const ctxType = context.getType();
 		if (!session) throw await AuthContextErrorMap[ctxType].UNAUTHORIZED();
@@ -197,13 +207,24 @@ export class AuthGuard implements CanActivate {
 			[context.getHandler(), context.getClass()],
 		);
 
-		if (requiredOrgRoles && requiredOrgRoles.length > 0) {
+		const checksOrgRole = requiredOrgRoles && requiredOrgRoles.length > 0;
+
+		if (checksOrgRole) {
 			const hasOrgRole = await this.checkOrgRole(
 				session,
 				headers,
 				requiredOrgRoles,
 			);
 			if (!hasOrgRole) throw await AuthContextErrorMap[ctxType].FORBIDDEN();
+		}
+
+		if (requireActiveOrg && !checksOrgRole) {
+			const isMember = await this.isActiveOrgMember(headers);
+			if (!isMember) {
+				throw await AuthContextErrorMap[ctxType].FORBIDDEN({
+					message: "Active organization is required",
+				});
+			}
 		}
 
 		// Check @UserHasPermission() - permission-based access control
@@ -245,6 +266,33 @@ export class AuthGuard implements CanActivate {
 		}
 
 		return true;
+	}
+
+	/**
+	 * A handler's own auth decorators win over a controller's @AllowAnonymous()
+	 */
+	private isPublic(context: ExecutionContext): boolean {
+		const handler = context.getHandler();
+		if (this.reflector.get<boolean>("PUBLIC", handler)) return true;
+		if (!this.reflector.get<boolean>("PUBLIC", context.getClass())) {
+			return false;
+		}
+
+		return ["OPTIONAL", ...AuthGuard.AUTHORIZATION_KEYS].every(
+			(key) => this.reflector.get(key, handler) === undefined,
+		);
+	}
+
+	/**
+	 * Checks that the user is still a member of the session's active organization
+	 */
+	private async isActiveOrgMember(headers: Headers): Promise<boolean> {
+		try {
+			return Boolean(await this.getMemberRoleInOrganization(headers));
+		} catch (error) {
+			console.error("Organization plugin error:", error);
+			return false;
+		}
 	}
 
 	/**

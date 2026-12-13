@@ -19,6 +19,11 @@ type FastifyBodyParserHandler = (
 	body: Buffer,
 	done: FastifyBodyParserDone,
 ) => void;
+type FastifyJsonParser = (
+	req: unknown,
+	body: string,
+	done: FastifyBodyParserDone,
+) => void;
 type QsModule = typeof import("qs");
 
 const require = createRequire(import.meta.url);
@@ -80,23 +85,34 @@ function resolveFastifyBodyLimit(limit: BodyParserLimit | undefined) {
 function parseFastifyJsonBody(
 	body: Buffer,
 	options: Pick<ResolvedJsonBodyParserOptions, "reviver" | "strict">,
+	parseJson: FastifyJsonParser,
+	done: FastifyBodyParserDone,
 ) {
 	const rawBody = body.toString("utf8");
 	const trimmedBody = rawBody.trim();
 
 	if (trimmedBody.length === 0) {
-		return {};
+		done(null, {});
+		return;
 	}
 
 	if (options.strict !== false) {
 		const firstCharacter = trimmedBody[0];
 
 		if (firstCharacter !== "{" && firstCharacter !== "[") {
-			throw new SyntaxError("Invalid JSON payload");
+			done(new SyntaxError("Invalid JSON payload"));
+			return;
 		}
 	}
 
-	return JSON.parse(rawBody, options.reviver);
+	parseJson(undefined, rawBody, (error, parsed) => {
+		if (error || !options.reviver) {
+			done(error, parsed);
+			return;
+		}
+
+		done(null, JSON.parse(JSON.stringify(parsed), options.reviver));
+	});
 }
 
 function parseSimpleFormBody(body: string, parameterLimit?: number) {
@@ -216,8 +232,22 @@ export function configureFastifyBodyParser(
 ) {
 	const fastifyInstance = httpAdapter.getInstance() as {
 		removeContentTypeParser?: (contentType: string | string[]) => void;
+		getDefaultJsonParser: (
+			onProtoPoisoning: string,
+			onConstructorPoisoning: string,
+		) => FastifyJsonParser;
+		initialConfig: {
+			onProtoPoisoning?: string;
+			onConstructorPoisoning?: string;
+		};
 	};
 	const useBodyParser = httpAdapter.useBodyParser?.bind(httpAdapter);
+	const { onProtoPoisoning = "error", onConstructorPoisoning = "error" } =
+		fastifyInstance.initialConfig;
+	const parseJson = fastifyInstance.getDefaultJsonParser(
+		onProtoPoisoning,
+		onConstructorPoisoning,
+	);
 
 	fastifyInstance.removeContentTypeParser?.([
 		"application/json",
@@ -235,11 +265,7 @@ export function configureFastifyBodyParser(
 				return;
 			}
 
-			try {
-				done(null, parseFastifyJsonBody(body, bodyParserOptions.json));
-			} catch (error) {
-				done(error as Error);
-			}
+			parseFastifyJsonBody(body, bodyParserOptions.json, parseJson, done);
 		},
 	});
 
