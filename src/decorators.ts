@@ -1,173 +1,164 @@
-import {
-	SetMetadata,
-	applyDecorators,
-	createParamDecorator,
-} from "@nestjs/common";
+import { SetMetadata, createParamDecorator } from "@nestjs/common";
 import type { CustomDecorator, ExecutionContext } from "@nestjs/common";
+import type { Account, BetterAuthOptions, Verification } from "better-auth";
 import type { createAuthMiddleware } from "better-auth/api";
+import type {
+	AuthMethodName,
+	PermissionCheck,
+	UserSession,
+} from "./auth-registry.ts";
+import { getRequestFromContext } from "./request.ts";
 import {
 	AFTER_DATABASE_HOOK_KEY,
 	AFTER_HOOK_KEY,
+	AUTH_METHODS_KEY,
 	BEFORE_DATABASE_HOOK_KEY,
 	BEFORE_HOOK_KEY,
 	DATABASE_HOOK_KEY,
 	HOOK_KEY,
+	OPTIONAL_KEY,
+	ORG_PERMISSIONS_KEY,
+	ORG_ROLES_KEY,
+	PERMISSIONS_KEY,
+	PUBLIC_KEY,
+	ROLES_KEY,
 } from "./symbols.ts";
-import { getRequestFromContext } from "./utils.ts";
 
 /**
- * Allows unauthenticated (anonymous) access to a route or controller.
- * When applied, the AuthGuard will not perform authentication checks.
+ * Skips authentication. Better Auth is not called, so the handler has no
+ * session even when the caller is signed in.
  */
-export const AllowAnonymous = (): CustomDecorator<string> =>
-	SetMetadata("PUBLIC", true);
+export const Public = (): CustomDecorator<string> =>
+	SetMetadata(PUBLIC_KEY, true);
 
 /**
- * Marks a route or controller as having optional authentication.
- * When applied, the AuthGuard allows the request to proceed
- * even if no session is present.
+ * Authenticates when it can and lets the request through when it cannot.
+ * `@Auth()` is `null` for callers that are not signed in.
  */
 export const OptionalAuth = (): CustomDecorator<string> =>
-	SetMetadata("OPTIONAL", true);
+	SetMetadata(OPTIONAL_KEY, true);
 
 /**
- * Requires an authenticated session with an active organization selected.
- * Does not check for any specific organization role.
+ * The only auth methods the route accepts, tried in order.
+ * Without it a route accepts the module's `defaultMethods`.
+ *
+ * @example
+ * ```ts
+ * @AuthMethods("session", "apiKey")
+ * ```
+ */
+export const AuthMethods = (
+	...methods: AuthMethodName[]
+): CustomDecorator<string> => SetMetadata(AUTH_METHODS_KEY, methods);
+
+/**
+ * Requires one of the roles in `user.role` (admin plugin).
+ */
+export const Roles = (roles: string[]): CustomDecorator<string> =>
+	SetMetadata(ROLES_KEY, roles);
+
+/**
+ * Requires an active organization member session, or an organization-owned
+ * API key (organization plugin).
  */
 export const RequireActiveOrg = (): CustomDecorator<string> =>
-	SetMetadata("REQUIRE_ACTIVE_ORG", true);
+	SetMetadata(ORG_ROLES_KEY, []);
 
 /**
- * Specifies the user-level roles required to access a route or controller.
- * Checks ONLY the `user.role` field (from Better Auth's admin plugin).
- * Does NOT check organization member roles.
+ * Requires an active organization member with one of the given roles
+ * (organization plugin).
+ */
+export const OrgRoles = (roles: string[]): CustomDecorator<string> =>
+	SetMetadata(ORG_ROLES_KEY, roles);
+
+/**
+ * Requires the user to hold the permissions (admin plugin access control).
  *
- * Use this for system-wide admin protection (e.g., superadmin routes).
- *
- * @param roles - The roles required for access
  * @example
  * ```ts
- * @Roles(['admin'])  // Only users with user.role = 'admin' can access
+ * @Permissions({ project: ["create", "update"] })
  * ```
  */
-export const Roles = (roles: string[]): CustomDecorator =>
-	SetMetadata("ROLES", roles);
+export const Permissions = (
+	permissions: PermissionCheck,
+): CustomDecorator<string> => SetMetadata(PERMISSIONS_KEY, { permissions });
 
 /**
- * Specifies the organization-level roles required to access a route or controller.
- * Checks ONLY the organization member role (from Better Auth's organization plugin).
- * Requires an active organization (`activeOrganizationId` in session).
- *
- * Use this for organization-scoped protection (e.g., org admin routes).
- *
- * @param roles - The organization roles required for access
- * @example
- * ```ts
- * @OrgRoles(['owner', 'admin'])  // Only org owners/admins can access
- * ```
+ * Requires the member of the active organization to hold the permissions
+ * (organization plugin access control).
  */
-export const OrgRoles = (roles: string[]): CustomDecorator =>
-	applyDecorators(RequireActiveOrg(), SetMetadata("ORG_ROLES", roles));
+export const OrgPermissions = (
+	permissions: PermissionCheck,
+): CustomDecorator<string> => SetMetadata(ORG_PERMISSIONS_KEY, permissions);
 
 /**
- * Type for permission checks - maps resource names to arrays of actions
+ * Injects who is calling, as an `AuthContext`.
  */
-export type PermissionCheck = Record<string, string[]>;
+export const Auth: ReturnType<typeof createParamDecorator> =
+	createParamDecorator(
+		async (_data: unknown, context: ExecutionContext): Promise<unknown> => {
+			const request = await getRequestFromContext(context);
+			return request.auth;
+		},
+	);
 
 /**
- * Options for the UserHasPermission decorator
+ * @deprecated Use `OptionalAuth()`, or `Public()` to skip authentication.
  */
-export interface UserHasPermissionOptions {
-	/**
-	 * The user ID to check permissions for (optional, defaults to current user)
-	 */
-	userId?: string;
-	/**
-	 * The role to check permissions for (server-only, optional)
-	 */
-	role?: string;
-	/**
-	 * A single permission to check. Must use this, or permissions.
-	 */
-	permission?: PermissionCheck;
-	/**
-	 * Multiple permissions to check. Must use this, or permission.
-	 */
-	permissions?: PermissionCheck;
-}
+export const AllowAnonymous = OptionalAuth;
 
 /**
- * Specifies the permissions required to access a route or controller.
- * Checks user permissions using Better Auth's access control system.
- *
- * Use this for fine-grained permission-based access control.
- *
- * @param options - Permission check options
- * @example
- * ```ts
- * @UserHasPermission({ permission: { project: ["create", "update"] } })
- * @UserHasPermission({ permissions: { project: ["create"], sale: ["create"] } })
- * @UserHasPermission({ role: "admin", permission: { project: ["create"] } })
- * ```
- */
-export const UserHasPermission = (
-	options: UserHasPermissionOptions,
-): CustomDecorator => {
-	if (!options.permission && !options.permissions) {
-		throw new Error(
-			"UserHasPermission: Either 'permission' or 'permissions' must be provided",
-		);
-	}
-	return SetMetadata("USER_HAS_PERMISSION", options);
-};
-
-/**
- * Options for the MemberHasPermission decorator
- */
-export interface MemberHasPermissionOptions {
-	/**
-	 * The permissions to check. Must match the structure in your organization access control.
-	 */
-	permissions: PermissionCheck;
-}
-
-/**
- * Specifies the organization member permissions required to access a route or controller.
- * Checks organization member permissions using Better Auth's organization plugin access control.
- * Requires an active organization (`activeOrganizationId` in session).
- *
- * Use this for fine-grained permission-based access control within organizations.
- *
- * @param options - Permission check options
- * @example
- * ```ts
- * @MemberHasPermission({ permissions: { project: ["create", "update"] } })
- * @MemberHasPermission({ permissions: { project: ["create"], sale: ["create"] } })
- * ```
- */
-export const MemberHasPermission = (
-	options: MemberHasPermissionOptions,
-): CustomDecorator => {
-	if (!options.permissions) {
-		throw new Error("MemberHasPermission: 'permissions' must be provided");
-	}
-	return SetMetadata("MEMBER_HAS_PERMISSION", options);
-};
-
-/**
- * @deprecated Use AllowAnonymous() instead.
- */
-export const Public = AllowAnonymous;
-
-/**
- * @deprecated Use OptionalAuth() instead.
+ * @deprecated Use `OptionalAuth()` instead.
  */
 export const Optional = OptionalAuth;
 
 /**
- * Parameter decorator that extracts the user session from the request.
- * Provides easy access to the authenticated user's session data in controller methods.
- * Works with both HTTP and GraphQL execution contexts.
+ * @deprecated Use `Permissions()` instead.
+ */
+export type UserHasPermissionOptions = {
+	userId?: string;
+	role?: string;
+	permission?: PermissionCheck;
+	permissions?: PermissionCheck;
+};
+
+/**
+ * @deprecated Use `Permissions()` instead.
+ */
+export const UserHasPermission = ({
+	permission,
+	permissions = permission,
+	...subject
+}: UserHasPermissionOptions): CustomDecorator<string> => {
+	if (!permissions) {
+		throw new Error(
+			"UserHasPermission: Either 'permission' or 'permissions' must be provided",
+		);
+	}
+	return SetMetadata(PERMISSIONS_KEY, { ...subject, permissions });
+};
+
+/**
+ * @deprecated Use `OrgPermissions()` instead.
+ */
+export type MemberHasPermissionOptions = {
+	permissions: PermissionCheck;
+};
+
+/**
+ * @deprecated Use `OrgPermissions()` instead.
+ */
+export const MemberHasPermission = ({
+	permissions,
+}: MemberHasPermissionOptions): CustomDecorator<string> => {
+	if (!permissions) {
+		throw new Error("MemberHasPermission: 'permissions' must be provided");
+	}
+	return OrgPermissions(permissions);
+};
+
+/**
+ * @deprecated Use `Auth()` instead.
  */
 export const Session: ReturnType<typeof createParamDecorator> =
 	createParamDecorator(
@@ -176,100 +167,98 @@ export const Session: ReturnType<typeof createParamDecorator> =
 			return request.session;
 		},
 	);
-/**
- * Represents the context object passed to hooks.
- * This type is derived from the parameters of the createAuthMiddleware function.
- */
+
 export type AuthHookContext = Parameters<
 	Parameters<typeof createAuthMiddleware>[0]
 >[0];
 
 /**
- * Registers a method to be executed before a specific auth route is processed.
- * @param path - The auth route path that triggers this hook (must start with '/')
+ * Runs the method before an auth route, or before every auth route without a path.
  */
 export const BeforeHook = (path?: `/${string}`): CustomDecorator<symbol> =>
 	SetMetadata(BEFORE_HOOK_KEY, path);
 
 /**
- * Registers a method to be executed after a specific auth route is processed.
- * @param path - The auth route path that triggers this hook (must start with '/')
+ * Runs the method after an auth route, or after every auth route without a path.
  */
 export const AfterHook = (path?: `/${string}`): CustomDecorator<symbol> =>
 	SetMetadata(AFTER_HOOK_KEY, path);
 
 /**
- * Class decorator that marks a provider as containing hook methods.
- * Must be applied to classes that use BeforeHook or AfterHook decorators.
+ * Marks a provider whose methods use `BeforeHook` or `AfterHook`.
  */
 export const Hook = (): ClassDecorator => SetMetadata(HOOK_KEY, true);
 
-/**
- * The models that support database hooks in Better Auth.
- */
 export type DatabaseHookModel = "user" | "session" | "account" | "verification";
 
-/**
- * The operations that support database hooks in Better Auth.
- */
 export type DatabaseHookOperation = "create" | "update" | "delete";
 
+type DatabaseHookModels = {
+	user: UserSession["user"];
+	session: UserSession["session"];
+	account: Account;
+	verification: Verification;
+};
+
 /**
- * Class decorator that marks a provider as containing database hook methods.
- * Must be applied to classes that use database hook method decorators.
+ * Payload passed as the first argument to a database hook handler.
+ * Pass `"update", "before"` for `@BeforeUpdate`, where fields are partial.
+ */
+export type DatabaseHookPayload<
+	Model extends DatabaseHookModel,
+	Operation extends DatabaseHookOperation = "create",
+	Timing extends "before" | "after" = "after",
+> = (Operation extends "update"
+	? Timing extends "before"
+		? Partial<DatabaseHookModels[Model]>
+		: DatabaseHookModels[Model]
+	: DatabaseHookModels[Model]) &
+	Record<string, unknown>;
+
+/**
+ * Context passed as the second argument to a database hook handler.
+ */
+export type DatabaseHookContext = Parameters<
+	NonNullable<
+		NonNullable<
+			NonNullable<
+				NonNullable<BetterAuthOptions["databaseHooks"]>["user"]
+			>["create"]
+		>["before"]
+	>
+>[1];
+
+/**
+ * Marks a provider whose methods use the database hook decorators.
  */
 export const DatabaseHook = (): ClassDecorator =>
 	SetMetadata(DATABASE_HOOK_KEY, true);
 
-/**
- * Registers a method to be executed before a record is created.
- * @param model - The model to hook into (user, session, account, verification)
- */
 export const BeforeCreate = (
 	model: DatabaseHookModel,
 ): CustomDecorator<symbol> =>
 	SetMetadata(BEFORE_DATABASE_HOOK_KEY, { model, operation: "create" });
 
-/**
- * Registers a method to be executed after a record is created.
- * @param model - The model to hook into (user, session, account, verification)
- */
 export const AfterCreate = (
 	model: DatabaseHookModel,
 ): CustomDecorator<symbol> =>
 	SetMetadata(AFTER_DATABASE_HOOK_KEY, { model, operation: "create" });
 
-/**
- * Registers a method to be executed before a record is updated.
- * @param model - The model to hook into (user, session, account, verification)
- */
 export const BeforeUpdate = (
 	model: DatabaseHookModel,
 ): CustomDecorator<symbol> =>
 	SetMetadata(BEFORE_DATABASE_HOOK_KEY, { model, operation: "update" });
 
-/**
- * Registers a method to be executed after a record is updated.
- * @param model - The model to hook into (user, session, account, verification)
- */
 export const AfterUpdate = (
 	model: DatabaseHookModel,
 ): CustomDecorator<symbol> =>
 	SetMetadata(AFTER_DATABASE_HOOK_KEY, { model, operation: "update" });
 
-/**
- * Registers a method to be executed before a record is deleted.
- * @param model - The model to hook into (user, session, account, verification)
- */
 export const BeforeDelete = (
 	model: DatabaseHookModel,
 ): CustomDecorator<symbol> =>
 	SetMetadata(BEFORE_DATABASE_HOOK_KEY, { model, operation: "delete" });
 
-/**
- * Registers a method to be executed after a record is deleted.
- * @param model - The model to hook into (user, session, account, verification)
- */
 export const AfterDelete = (
 	model: DatabaseHookModel,
 ): CustomDecorator<symbol> =>

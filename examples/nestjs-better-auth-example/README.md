@@ -5,10 +5,11 @@ A simple Pokemon team builder app demonstrating [nestjs-better-auth](https://git
 ## Features Demonstrated
 
 - **AuthModule** setup with Better Auth
-- **@AllowAnonymous()** - public routes (list Pokemon, view Pokemon)
+- **@Public()** - public routes (list Pokemon, view Pokemon)
 - **@OptionalAuth()** - personalized response when logged in
-- **@Session()** - access user session in protected routes
-- **Fastify** adapter with body parser disabled
+- **@Auth()** - who is calling, in protected routes
+- **AuthRegistry** - types the library from the `auth` instance, once
+- **Fastify** adapter with the application's own CORS
 - **In-memory database** - no setup required, data resets on restart
 
 ## Setup

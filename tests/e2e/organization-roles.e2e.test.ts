@@ -39,7 +39,9 @@ async function createTestAppWithOrganization() {
 	const auth = createTestAuthWithOrganization();
 
 	@Module({
-		imports: [AuthModule.forRoot({ auth })],
+		imports: [
+			AuthModule.forRoot({ auth, defaultMethods: ["session", "bearer"] }),
+		],
 		controllers: [TestController, ActiveOrgController],
 	})
 	class AppModule {}
@@ -613,6 +615,71 @@ describe("organization roles e2e", () => {
 					}),
 				}),
 			});
+		});
+	});
+
+	describe("removed members", () => {
+		it("should forbid a member removed from the active organization", async () => {
+			const ownerSignUp = await testSetup.auth.api.signUpEmail({
+				body: {
+					name: faker.person.fullName(),
+					email: faker.internet.email(),
+					password: faker.internet.password({ length: 10 }),
+				},
+			});
+			const memberSignUp = await testSetup.auth.api.signUpEmail({
+				body: {
+					name: faker.person.fullName(),
+					email: faker.internet.email(),
+					password: faker.internet.password({ length: 10 }),
+				},
+			});
+
+			// biome-ignore lint/suspicious/noExplicitAny: API types vary by plugin
+			const authApi = testSetup.auth.api as any;
+			const ownerHeaders = { Authorization: `Bearer ${ownerSignUp.token}` };
+			const memberHeaders = { Authorization: `Bearer ${memberSignUp.token}` };
+
+			const org = await authApi.createOrganization({
+				body: {
+					name: "Test Org Removed",
+					slug: `test-org-removed-${Date.now()}`,
+				},
+				headers: ownerHeaders,
+			});
+			await authApi.addMember({
+				body: {
+					userId: memberSignUp.user.id,
+					organizationId: org.id,
+					role: "member",
+				},
+			});
+			await authApi.setActiveOrganization({
+				body: { organizationId: org.id },
+				headers: memberHeaders,
+			});
+
+			await request(testSetup.app.getHttpServer())
+				.get("/test/active-org-protected")
+				.set(memberHeaders)
+				.expect(200);
+
+			await authApi.removeMember({
+				body: {
+					memberIdOrEmail: memberSignUp.user.email,
+					organizationId: org.id,
+				},
+				headers: ownerHeaders,
+			});
+
+			await request(testSetup.app.getHttpServer())
+				.get("/test/active-org-protected")
+				.set(memberHeaders)
+				.expect(403);
+			await request(testSetup.app.getHttpServer())
+				.get("/test/org-member-protected")
+				.set(memberHeaders)
+				.expect(403);
 		});
 	});
 });

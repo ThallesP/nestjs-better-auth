@@ -1,5 +1,5 @@
 import { Controller, Get, Param } from "@nestjs/common";
-import { AllowAnonymous } from "@thallesp/nestjs-better-auth";
+import { Public } from "@thallesp/nestjs-better-auth";
 import { GetPokemonByIdService, GetPokemonByNameService } from "../services";
 
 @Controller("pokemon")
@@ -9,7 +9,7 @@ export class GetPokemonController {
 		private readonly getPokemonByNameService: GetPokemonByNameService,
 	) {}
 
-	@AllowAnonymous()
+	@Public()
 	@Get(":id")
 	async handle(@Param("id") id: string) {
 		const numId = Number.parseInt(id);

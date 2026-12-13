@@ -1,5 +1,5 @@
 import { Controller, Param, ParseIntPipe, Post } from "@nestjs/common";
-import { Session, type UserSession } from "@thallesp/nestjs-better-auth";
+import { Auth, type AuthContext } from "@thallesp/nestjs-better-auth";
 import { AddToTeamService, GetPokemonByIdService } from "../services";
 
 @Controller("pokemon")
@@ -11,11 +11,11 @@ export class AddToTeamController {
 
 	@Post("team/:pokemonId")
 	async handle(
-		@Session() session: UserSession,
+		@Auth() auth: AuthContext<"session">,
 		@Param("pokemonId", ParseIntPipe) pokemonId: number,
 	) {
 		const pokemon = await this.getPokemonByIdService.execute(pokemonId);
-		const team = this.addToTeamService.execute(session.user.id, pokemon);
+		const team = this.addToTeamService.execute(auth.user.id, pokemon);
 		return { message: `Added ${pokemon.name} to your team!`, team };
 	}
 }

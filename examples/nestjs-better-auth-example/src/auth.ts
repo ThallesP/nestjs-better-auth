@@ -7,3 +7,9 @@ export const auth = betterAuth({
 		enabled: true,
 	},
 });
+
+declare module "@thallesp/nestjs-better-auth" {
+	interface AuthRegistry {
+		auth: typeof auth;
+	}
+}

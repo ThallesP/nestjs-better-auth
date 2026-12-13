@@ -1,7 +1,15 @@
-import { Resolver, Query, ObjectType, Field } from "@nestjs/graphql";
+import {
+	Field,
+	Mutation,
+	ObjectType,
+	Parent,
+	Query,
+	ResolveField,
+	Resolver,
+} from "@nestjs/graphql";
 import { AllowAnonymous, OptionalAuth, Roles } from "../../src/decorators.ts";
 import { Session } from "../../src/decorators.ts";
-import type { UserSession } from "../../src/auth-guard.ts";
+import type { UserSession } from "../../src/index.ts";
 
 @ObjectType()
 class ProtectedUserIdResult {
@@ -52,5 +60,29 @@ export class TestResolver {
 		return {
 			userId: session?.user?.id,
 		};
+	}
+}
+
+@ObjectType()
+class Item {
+	@Field()
+	id!: string;
+}
+
+@Resolver(() => Item)
+export class ItemResolver {
+	@Query(() => [Item])
+	items(): Item[] {
+		return [{ id: "1" }, { id: "2" }, { id: "3" }];
+	}
+
+	@Mutation(() => Item)
+	touchItem(): Item {
+		return { id: "1" };
+	}
+
+	@ResolveField(() => String)
+	label(@Parent() item: Item): string {
+		return `item ${item.id}`;
 	}
 }

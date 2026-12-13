@@ -1,5 +1,5 @@
 import { Controller, Delete, Param, ParseIntPipe } from "@nestjs/common";
-import { Session, type UserSession } from "@thallesp/nestjs-better-auth";
+import { Auth, type AuthContext } from "@thallesp/nestjs-better-auth";
 import { RemoveFromTeamService } from "../services";
 
 @Controller("pokemon")
@@ -8,10 +8,10 @@ export class RemoveFromTeamController {
 
 	@Delete("team/:pokemonId")
 	handle(
-		@Session() session: UserSession,
+		@Auth() auth: AuthContext<"session">,
 		@Param("pokemonId", ParseIntPipe) pokemonId: number,
 	) {
-		const team = this.removeFromTeamService.execute(session.user.id, pokemonId);
+		const team = this.removeFromTeamService.execute(auth.user.id, pokemonId);
 		return { message: "Pokemon removed from team", team };
 	}
 }

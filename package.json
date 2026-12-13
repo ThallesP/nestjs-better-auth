@@ -25,11 +25,13 @@
 		"lint": "biome lint",
 		"format": "biome format",
 		"check": "biome check",
-		"test": "bun run test:express && bun run test:fastify",
+		"test": "bun run test:types && bun run test:express && bun run test:fastify && bun run test:node",
+		"test:types": "tsc --noEmit -p tests/types",
 		"test:watch": "vitest",
 		"test:express": "TEST_HTTP_ADAPTER=express vitest run",
 		"test:fastify": "TEST_HTTP_ADAPTER=fastify vitest run",
-		"test:adapters": "sh -c 'status=0; bun run test:express & pid1=$!; bun run test:fastify & pid2=$!; wait $pid1 || status=$?; wait $pid2 || status=$?; exit $status'"
+		"test:node": "TEST_HTTP_ADAPTER=node vitest run",
+		"test:adapters": "sh -c 'status=0; bun run test:express & pid1=$!; bun run test:fastify & pid2=$!; bun run test:node & pid3=$!; wait $pid1 || status=$?; wait $pid2 || status=$?; wait $pid3 || status=$?; exit $status'"
 	},
 	"types": "dist/index.d.ts",
 	"exports": {
@@ -46,29 +48,30 @@
 		"@apollo/server": "^5.0.0",
 		"@as-integrations/express5": "^1.1.2",
 		"@as-integrations/fastify": "^3.1.0",
+		"@better-auth/api-key": "^1.7.30",
 		"@biomejs/biome": "2.2.4",
 		"@faker-js/faker": "^10.0.0",
-		"@nestjs/apollo": "^14.0.0",
-		"@nestjs/common": "^12.0.1",
-		"@nestjs/core": "^12.0.1",
-		"@nestjs/graphql": "^14.0.0",
-		"@nestjs/platform-fastify": "^12.0.1",
-		"@nestjs/platform-express": "^12.0.1",
-		"@nestjs/platform-socket.io": "^12.0.1",
-		"@nestjs/testing": "^12.0.1",
-		"@nestjs/websockets": "^12.0.1",
+		"@nestjs/apollo": "^14.2.2",
+		"@nestjs/common": "^12.6.3",
+		"@nestjs/core": "^12.6.3",
+		"@nestjs/graphql": "^14.2.2",
+		"@nestjs/platform-fastify": "^12.6.3",
+		"@nestjs/platform-node": "^12.6.0",
+		"@nestjs/platform-express": "^12.6.3",
+		"@nestjs/platform-socket.io": "^12.6.3",
+		"@nestjs/testing": "^12.6.3",
+		"@nestjs/websockets": "^12.6.3",
 		"@swc/cli": "^0.7.8",
 		"@swc/core": "^1.13.20",
 		"@tsconfig/node22": "^22.0.2",
-		"@types/body-parser": "^1.19.6",
 		"@types/bun": "latest",
 		"@types/express": "^5.0.3",
 		"@types/supertest": "^6.0.3",
 		"@vitest/coverage-v8": "^3.2.4",
+		"better-auth": "^1.7.30",
 		"fastify": "^5.6.1",
 		"graphql": "^16.11.0",
 		"hono": "^4.11.4",
-		"qs": "^6.14.0",
 		"reflect-metadata": "^0.2.2",
 		"socket.io": "^4.8.1",
 		"socket.io-client": "^4.8.1",
@@ -83,9 +86,7 @@
 		"@nestjs/graphql": "^13.1.0 || ^14.0.0",
 		"@nestjs/websockets": "^11.1.6 || ^12.0.0",
 		"better-auth": ">=1.5.0 <2.0.0",
-		"express": "^5.1.0",
-		"graphql": "^16.11.0",
-		"qs": "^6.14.0",
+		"graphql": "^16.11.0 || ^17.0.0",
 		"typescript": "^5.9.2 || ^6.0.0 || ^7.0.0"
 	},
 	"peerDependenciesMeta": {
@@ -95,17 +96,8 @@
 		"@nestjs/websockets": {
 			"optional": true
 		},
-		"express": {
-			"optional": true
-		},
 		"graphql": {
 			"optional": true
-		},
-		"qs": {
-			"optional": true
 		}
-	},
-	"dependencies": {
-		"body-parser": "^2.2.2"
 	}
 }

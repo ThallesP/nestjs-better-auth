@@ -1,7 +1,12 @@
 import "reflect-metadata";
 import request from "supertest";
 import { faker } from "@faker-js/faker";
-import { Module, Injectable, type INestApplication } from "@nestjs/common";
+import {
+	Injectable,
+	type INestApplication,
+	Module,
+	type Provider,
+} from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { betterAuth } from "better-auth";
 import { bearer } from "better-auth/plugins/bearer";
@@ -189,5 +194,110 @@ describe("database hooks configuration validation", () => {
 		await expect(app.init()).rejects.toThrow(
 			/@DatabaseHook providers.*databaseHooks.*not configured/i,
 		);
+	});
+});
+
+describe("database hooks return values", () => {
+	type ConfiguredHook = (user: {
+		name: string;
+	}) => Promise<false | { data: { name: string } } | undefined>;
+
+	async function createHookedApp(
+		configured: ConfiguredHook,
+		providers: Provider[],
+	) {
+		const auth = betterAuth({
+			basePath: "/api/auth",
+			emailAndPassword: { enabled: true },
+			databaseHooks: { user: { create: { before: configured } } },
+		});
+
+		@Module({ imports: [AuthModule.forRoot({ auth })], providers })
+		class AppModule {}
+
+		const moduleRef = await Test.createTestingModule({
+			imports: [AppModule],
+		}).compile();
+
+		return createTestNestApplication(moduleRef);
+	}
+
+	function signUp(app: INestApplication) {
+		return request(app.getHttpServer())
+			.post("/api/auth/sign-up/email")
+			.send({
+				name: "posted name",
+				email: faker.internet.email(),
+				password: faker.internet.password({ length: 10 }),
+			});
+	}
+
+	@DatabaseHook()
+	@Injectable()
+	class SilentHook {
+		@BeforeCreate("user")
+		async beforeCreate() {}
+	}
+
+	@DatabaseHook()
+	@Injectable()
+	class SuffixHook {
+		@BeforeCreate("user")
+		async beforeCreate(user: { name: string }) {
+			return { data: { name: `${user.name} + provider` } };
+		}
+	}
+
+	@DatabaseHook()
+	@Injectable()
+	class RejectingHook {
+		@BeforeCreate("user")
+		async beforeCreate() {
+			return false;
+		}
+	}
+
+	it("should keep the data returned by the configured hook", async () => {
+		const app = await createHookedApp(
+			async () => ({ data: { name: "configured" } }),
+			[SilentHook],
+		);
+
+		const response = await signUp(app).expect(200);
+
+		expect(response.body.user.name).toBe("configured");
+		await app.close();
+	});
+
+	it("should hand each hook the record as changed by the hooks before it", async () => {
+		const app = await createHookedApp(
+			async () => ({ data: { name: "configured" } }),
+			[SilentHook, SuffixHook, SilentHook],
+		);
+
+		const response = await signUp(app).expect(200);
+
+		expect(response.body.user.name).toBe("configured + provider");
+		await app.close();
+	});
+
+	it("should abort when the configured hook returns false", async () => {
+		const app = await createHookedApp(async () => false, [SilentHook]);
+
+		const response = await signUp(app);
+
+		expect(response.status).not.toBe(200);
+		expect(response.body.user).toBeUndefined();
+		await app.close();
+	});
+
+	it("should abort when a provider returns false", async () => {
+		const app = await createHookedApp(async () => undefined, [RejectingHook]);
+
+		const response = await signUp(app);
+
+		expect(response.status).not.toBe(200);
+		expect(response.body.user).toBeUndefined();
+		await app.close();
 	});
 });

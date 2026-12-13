@@ -1,4 +1,3 @@
-import FastifyCors from "@fastify/cors";
 import { NestFactory } from "@nestjs/core";
 import {
 	FastifyAdapter,
@@ -7,21 +6,10 @@ import {
 import { AppModule } from "./app.module";
 
 async function bootstrap() {
-	const adapter = new FastifyAdapter();
-
-	// Register CORS on adapter BEFORE NestFactory.create
-	await adapter.register(FastifyCors, {
-		origin: ["http://localhost:5173"],
-		credentials: true,
-		methods: ["GET", "HEAD", "PUT", "PATCH", "POST", "DELETE", "OPTIONS"],
-		allowedHeaders: ["Content-Type", "Authorization"],
-		exposedHeaders: ["Set-Cookie"],
-	});
-
 	const app = await NestFactory.create<NestFastifyApplication>(
 		AppModule,
-		adapter,
-		{ bodyParser: false },
+		new FastifyAdapter(),
+		{ cors: { origin: ["http://localhost:5173"], credentials: true } },
 	);
 
 	const port = process.env.PORT ?? 5555;
