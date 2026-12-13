@@ -9,7 +9,7 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { betterAuth } from "better-auth";
 import { AuthModule } from "../../src/index.ts";
 import { MemberHasPermission } from "../../src/decorators.ts";
-import { type OPTIONS_TYPE } from "../../src/auth-module-definition.ts";
+import type { AuthModuleOptions } from "../../src/index.ts";
 import { Request } from "@nestjs/common";
 import { createTestApplication } from "../shared/http-adapter.ts";
 
@@ -134,13 +134,18 @@ class MemberPermissionTestController {
 function createMemberPermissionTestAppModule(
 	async: boolean,
 	auth: ReturnType<typeof createTestAuthWithOrganizationAccessControl>,
-	options?: Omit<typeof OPTIONS_TYPE, "auth">,
+	options?: Omit<AuthModuleOptions, "auth">,
 ) {
+	const authOptions: AuthModuleOptions = {
+		auth,
+		defaultMethods: ["session", "bearer"],
+		...options,
+	};
 	const authModule = async
 		? AuthModule.forRootAsync({
-				useFactory: async () => ({ auth, ...options }),
+				useFactory: async () => authOptions,
 			})
-		: AuthModule.forRoot({ auth, ...options });
+		: AuthModule.forRoot(authOptions);
 
 	@Module({
 		imports: [authModule],
@@ -153,7 +158,7 @@ function createMemberPermissionTestAppModule(
 
 // Factory function to create test app
 async function createMemberPermissionTestApp(
-	options?: Omit<typeof OPTIONS_TYPE, "auth">,
+	options?: Omit<AuthModuleOptions, "auth">,
 	async = false,
 ) {
 	const auth = createTestAuthWithOrganizationAccessControl();
@@ -163,9 +168,7 @@ async function createMemberPermissionTestApp(
 		imports: [AppModule],
 	}).compile();
 
-	const app = await createTestApplication(moduleRef, {
-		bodyParser: false,
-	});
+	const app = await createTestApplication(moduleRef);
 
 	return { app, auth };
 }
@@ -257,7 +260,9 @@ describe("MemberHasPermission e2e", () => {
 				.set("Authorization", `Bearer ${signUp.token}`)
 				.expect(403)
 				.expect((res) => {
-					expect(res.body?.message).toContain("Insufficient permissions");
+					expect(res.body?.message).toContain(
+						"Active organization is required",
+					);
 				});
 		});
 
@@ -382,6 +387,28 @@ describe("MemberHasPermission e2e", () => {
 			expect(response.body).toMatchObject({
 				message: "success",
 			});
+		});
+	});
+
+	describe("Removed members", () => {
+		it("should forbid a member removed from the active organization", async () => {
+			const { memberSignUp } = await createOrgWithMember("projectAdmin");
+			const { adapter } = await testSetup.auth.$context;
+
+			await request(testSetup.app.getHttpServer())
+				.get("/member-permission-test/project-create-update")
+				.set("Authorization", `Bearer ${memberSignUp.token}`)
+				.expect(200);
+
+			await adapter.delete({
+				model: "member",
+				where: [{ field: "userId", value: memberSignUp.user.id }],
+			});
+
+			await request(testSetup.app.getHttpServer())
+				.get("/member-permission-test/project-create-update")
+				.set("Authorization", `Bearer ${memberSignUp.token}`)
+				.expect(403);
 		});
 	});
 

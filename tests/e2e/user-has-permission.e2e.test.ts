@@ -8,7 +8,7 @@ import { createAccessControl } from "better-auth/plugins/access";
 import { betterAuth } from "better-auth";
 import { AuthModule } from "../../src/index.ts";
 import { UserHasPermission } from "../../src/decorators.ts";
-import { type OPTIONS_TYPE } from "../../src/auth-module-definition.ts";
+import type { AuthModuleOptions } from "../../src/index.ts";
 import { Request } from "@nestjs/common";
 import { createTestApplication } from "../shared/http-adapter.ts";
 
@@ -129,13 +129,18 @@ class PermissionTestController {
 function createPermissionTestAppModule(
 	async: boolean,
 	auth: ReturnType<typeof createTestAuthWithAccessControl>,
-	options?: Omit<typeof OPTIONS_TYPE, "auth">,
+	options?: Omit<AuthModuleOptions, "auth">,
 ) {
+	const authOptions: AuthModuleOptions = {
+		auth,
+		defaultMethods: ["session", "bearer"],
+		...options,
+	};
 	const authModule = async
 		? AuthModule.forRootAsync({
-				useFactory: async () => ({ auth, ...options }),
+				useFactory: async () => authOptions,
 			})
-		: AuthModule.forRoot({ auth, ...options });
+		: AuthModule.forRoot(authOptions);
 
 	@Module({
 		imports: [authModule],
@@ -148,7 +153,7 @@ function createPermissionTestAppModule(
 
 // Factory function to create test app
 async function createPermissionTestApp(
-	options?: Omit<typeof OPTIONS_TYPE, "auth">,
+	options?: Omit<AuthModuleOptions, "auth">,
 	async = false,
 ) {
 	const auth = createTestAuthWithAccessControl();
@@ -158,9 +163,7 @@ async function createPermissionTestApp(
 		imports: [AppModule],
 	}).compile();
 
-	const app = await createTestApplication(moduleRef, {
-		bodyParser: false,
-	});
+	const app = await createTestApplication(moduleRef);
 
 	return { app, auth };
 }

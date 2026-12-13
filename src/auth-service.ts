@@ -1,32 +1,38 @@
+import type { IncomingHttpHeaders } from "node:http";
 import { Inject } from "@nestjs/common";
 import type { Auth } from "better-auth";
+import { fromNodeHeaders } from "better-auth/node";
 import {
 	type AuthModuleOptions,
 	MODULE_OPTIONS_TOKEN,
-} from "./auth-module-definition.ts";
+} from "./auth-module-options.ts";
+import type { RegisteredAuth, UserSession } from "./auth-registry.ts";
+
+type DefaultAuth = unknown extends RegisteredAuth ? Auth : RegisteredAuth;
 
 /**
- * NestJS service that provides access to the Better Auth instance
- * Use generics to support auth instances extended by plugins
+ * The Better Auth instance, typed from `AuthRegistry` or from the type argument.
  */
-export class AuthService<T extends { api: T["api"] } = Auth> {
+export class AuthService<T extends { api: T["api"] } = DefaultAuth> {
 	constructor(
 		@Inject(MODULE_OPTIONS_TOKEN)
-		private readonly options: AuthModuleOptions<T>,
+		private readonly options: AuthModuleOptions,
 	) {}
 
-	/**
-	 * Returns the API endpoints provided by the auth instance
-	 */
 	get api(): T["api"] {
 		return this.options.auth.api;
 	}
 
-	/**
-	 * Returns the complete auth instance
-	 * Access this for plugin-specific functionality
-	 */
 	get instance(): T {
 		return this.options.auth;
+	}
+
+	/**
+	 * Reads the session from Node request headers, outside a guarded handler.
+	 */
+	getSession(headers: IncomingHttpHeaders): Promise<UserSession<T> | null> {
+		return this.options.auth.api.getSession({
+			headers: fromNodeHeaders(headers),
+		});
 	}
 }

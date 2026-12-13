@@ -48,4 +48,9 @@ jobs:
       # (oven-sh/bun#22423), so the publish step uses npm. No token:
       # npm exchanges the workflow's OIDC token with the registry.
       - name: Release to NPM
-        run: npm publish --provenance --access public
+        run: |
+          if [ "${{ github.event.release.prerelease }}" = "true" ]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi

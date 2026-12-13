@@ -7,5 +7,6 @@
 		"allowImportingTsExtensions": true,
 		"noEmit": true,
 		"declaration": true
-	}
+	},
+	"exclude": ["node_modules", "dist", "tests/types"]
 }

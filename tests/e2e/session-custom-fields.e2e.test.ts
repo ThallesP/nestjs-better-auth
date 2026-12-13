@@ -19,7 +19,7 @@ import {
 	createTestHttpAdapter,
 	initTestApplication,
 } from "../shared/http-adapter.ts";
-import type { UserSession } from "../../src/auth-guard.ts";
+import type { UserSession } from "../../src/index.ts";
 import { fromNodeHeaders } from "better-auth/node";
 
 function createAuthWithUsername() {
@@ -77,7 +77,9 @@ describe("session custom fields e2e", () => {
 		auth = createAuthWithUsername();
 
 		@Module({
-			imports: [AuthModule.forRoot({ auth })],
+			imports: [
+				AuthModule.forRoot({ auth, defaultMethods: ["session", "bearer"] }),
+			],
 			controllers: [SessionTestController],
 		})
 		class TestAppModule {}
@@ -87,7 +89,7 @@ describe("session custom fields e2e", () => {
 		}).compile();
 
 		const adapter = createTestHttpAdapter();
-		app = moduleRef.createNestApplication(adapter, { bodyParser: false });
+		app = moduleRef.createNestApplication(adapter);
 		await initTestApplication(app);
 	});
 

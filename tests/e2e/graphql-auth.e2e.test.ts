@@ -66,4 +66,58 @@ describe("graphql auth e2e", () => {
 			userId: signUp.user.id,
 		});
 	});
+
+	describe("session reads with guards on field resolvers", () => {
+		let token: string;
+
+		beforeAll(async () => {
+			const signUp = await testSetup.auth.api.signUpEmail({
+				body: {
+					name: faker.person.fullName(),
+					email: faker.internet.email(),
+					password: faker.internet.password({ length: 10 }),
+				},
+			});
+
+			token = signUp.token ?? "";
+		});
+
+		function send(query: string) {
+			return request(testSetup.app.getHttpServer())
+				.post("/graphql")
+				.set("Authorization", `Bearer ${token}`)
+				.send({ query })
+				.expect(200);
+		}
+
+		it("should read the session once for every field of a query", async () => {
+			const getSession = vi.spyOn(testSetup.auth.api, "getSession");
+
+			const response = await send("{ items { id label } }");
+
+			expect(response.body.data.items).toHaveLength(3);
+			expect(getSession).toHaveBeenCalledTimes(1);
+			getSession.mockRestore();
+		});
+
+		it("should read the session again for the next request", async () => {
+			const getSession = vi.spyOn(testSetup.auth.api, "getSession");
+
+			await send("{ items { id label } }");
+			await send("{ items { id label } }");
+
+			expect(getSession).toHaveBeenCalledTimes(2);
+			getSession.mockRestore();
+		});
+
+		it("should read the session for each guarded field of a mutation", async () => {
+			const getSession = vi.spyOn(testSetup.auth.api, "getSession");
+
+			const response = await send("mutation { touchItem { id label } }");
+
+			expect(response.body.data.touchItem.label).toBe("item 1");
+			expect(getSession).toHaveBeenCalledTimes(2);
+			getSession.mockRestore();
+		});
+	});
 });

@@ -2,11 +2,12 @@ import { Body, Controller, Get, Post, Request } from "@nestjs/common";
 import {
 	OptionalAuth,
 	AllowAnonymous,
+	Public,
 	RequireActiveOrg,
 	Roles,
 	OrgRoles,
 } from "../../src/decorators.ts";
-import type { UserSession } from "../../src/auth-guard.ts";
+import type { UserSession } from "../../src/index.ts";
 import type { Request as ExpressRequest } from "express";
 
 // Simple controller with one protected route and one public route
@@ -20,6 +21,12 @@ export class TestController {
 	@AllowAnonymous()
 	@Get("public")
 	public() {
+		return { ok: true };
+	}
+
+	@Public()
+	@Get("public-route")
+	publicRoute() {
 		return { ok: true };
 	}
 

@@ -16,6 +16,7 @@ jobs:
         adapter:
           - express
           - fastify
+          - node
 
     steps:
       - name: Checkout code
@@ -31,6 +32,9 @@ jobs:
 
       - name: Build
         run: bun run build
+
+      - name: Check types
+        run: bun run test:types
 
       - name: Run ${{ matrix.adapter }} tests
         run: bun run test:${{ matrix.adapter }}

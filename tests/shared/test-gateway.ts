@@ -13,7 +13,7 @@ import {
 	type UserSession,
 } from "../../src/index.ts";
 import { UseGuards } from "@nestjs/common";
-import { AuthGuard } from "../../src/auth-guard.ts";
+import { AuthGuard } from "../../src/index.ts";
 
 @WebSocketGateway({
 	path: "/ws",

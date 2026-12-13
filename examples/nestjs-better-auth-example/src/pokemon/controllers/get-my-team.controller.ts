@@ -1,5 +1,5 @@
 import { Controller, Get } from "@nestjs/common";
-import { Session, type UserSession } from "@thallesp/nestjs-better-auth";
+import { Auth, type AuthContext } from "@thallesp/nestjs-better-auth";
 import { GetTeamService } from "../services";
 
 @Controller("pokemon")
@@ -7,10 +7,10 @@ export class GetMyTeamController {
 	constructor(private readonly getTeamService: GetTeamService) {}
 
 	@Get("team/my")
-	handle(@Session() session: UserSession) {
+	handle(@Auth() auth: AuthContext<"session">) {
 		return {
-			user: session.user.email,
-			team: this.getTeamService.execute(session.user.id),
+			user: auth.user.email,
+			team: this.getTeamService.execute(auth.user.id),
 		};
 	}
 }

@@ -1,23 +1,16 @@
 import "reflect-metadata";
-import { Logger, type MiddlewareConsumer } from "@nestjs/common";
-import {
-	ApplicationConfig,
-	type DiscoveryService,
-	type HttpAdapterHost,
-	type MetadataScanner,
-} from "@nestjs/core";
+import { Logger } from "@nestjs/common";
+import type { HttpAdapterHost } from "@nestjs/core";
 import { createAuthEndpoint } from "better-auth/api";
 import { Hono } from "hono";
 import { vi } from "vitest";
-import type { AuthModuleOptions } from "../../src/auth-module-definition.ts";
-import { AuthModule } from "../../src/index.ts";
+import { AuthHandler } from "../../src/auth-handler.ts";
+import type { AuthModuleOptions } from "../../src/index.ts";
 import { createTestAuth } from "../shared/test-utils.ts";
-
-const TRUSTED_ORIGIN = "http://localhost:3000";
 
 type BetterAuthOptions = Parameters<typeof createTestAuth>[0];
 
-function configureHonoAuthModule(
+function mountOnHono(
 	authOptions?: BetterAuthOptions,
 	moduleOptions?: Omit<AuthModuleOptions, "auth">,
 ) {
@@ -27,22 +20,16 @@ function configureHonoAuthModule(
 	const httpAdapter = {
 		getType: () => "hono",
 		getInstance: () => hono,
-		enableCors: vi.fn(),
 		use: vi.fn(),
 	};
-	const consumer = { apply: vi.fn() };
 	const auth = createTestAuth(authOptions);
 
-	const authModule = new AuthModule(
-		new ApplicationConfig(),
-		{} as DiscoveryService,
-		{} as MetadataScanner,
-		{ httpAdapter } as unknown as HttpAdapterHost,
-		{ auth, ...moduleOptions },
-	);
-	authModule.configure(consumer as unknown as MiddlewareConsumer);
+	new AuthHandler({ httpAdapter } as unknown as HttpAdapterHost, {
+		auth,
+		...moduleOptions,
+	}).mount();
 
-	return { hono, httpAdapter, consumer };
+	return { hono, httpAdapter };
 }
 
 // The Hono adapter is exercised directly, so run it once rather than per HTTP adapter.
@@ -54,7 +41,7 @@ describe.skipIf(process.env.TEST_HTTP_ADAPTER === "fastify")(
 		});
 
 		it("should serve Better Auth routes from the Hono instance", async () => {
-			const { hono } = configureHonoAuthModule();
+			const { hono } = mountOnHono();
 
 			const response = await hono.request("/api/auth/ok");
 
@@ -63,7 +50,7 @@ describe.skipIf(process.env.TEST_HTTP_ADAPTER === "fastify")(
 		});
 
 		it("should pass the untouched request body to Better Auth", async () => {
-			const { hono } = configureHonoAuthModule();
+			const { hono } = mountOnHono();
 
 			const signUpResponse = await hono.request("/api/auth/sign-up/email", {
 				method: "POST",
@@ -88,7 +75,7 @@ describe.skipIf(process.env.TEST_HTTP_ADAPTER === "fastify")(
 		});
 
 		it("should respect a custom basePath and leave other routes alone", async () => {
-			const { hono } = configureHonoAuthModule({ basePath: "/auth" });
+			const { hono } = mountOnHono({ basePath: "/auth" });
 
 			const authResponse = await hono.request("/auth/ok");
 			const defaultBasePathResponse = await hono.request("/api/auth/ok");
@@ -99,37 +86,22 @@ describe.skipIf(process.env.TEST_HTTP_ADAPTER === "fastify")(
 			expect(await appResponse.text()).toBe("ok");
 		});
 
-		it("should not register Node middleware or body parsers", () => {
-			const { httpAdapter, consumer } = configureHonoAuthModule();
+		it("should not register Node middleware", () => {
+			const { httpAdapter } = mountOnHono();
 
 			expect(httpAdapter.use).not.toHaveBeenCalled();
-			expect(consumer.apply).not.toHaveBeenCalled();
 		});
 
-		it("should enable trustedOrigins CORS through the adapter", () => {
-			const { httpAdapter } = configureHonoAuthModule({
-				trustedOrigins: [TRUSTED_ORIGIN],
-			});
+		it("should not serve Better Auth routes when disableHandler is set", async () => {
+			const { hono } = mountOnHono(undefined, { disableHandler: true });
 
-			expect(httpAdapter.enableCors).toHaveBeenCalledWith(
-				expect.objectContaining({
-					origin: [TRUSTED_ORIGIN],
-					credentials: true,
-				}),
-			);
-		});
+			const response = await hono.request("/api/auth/ok");
 
-		it("should skip trustedOrigins CORS when disableTrustedOriginsCors is set", () => {
-			const { httpAdapter } = configureHonoAuthModule(
-				{ trustedOrigins: [TRUSTED_ORIGIN] },
-				{ disableTrustedOriginsCors: true },
-			);
-
-			expect(httpAdapter.enableCors).not.toHaveBeenCalled();
+			expect(response.status).toBe(404);
 		});
 
 		it("should forward non-GET/POST methods to Better Auth", async () => {
-			const { hono } = configureHonoAuthModule({
+			const { hono } = mountOnHono({
 				plugins: [
 					{
 						id: "hono-method-test",
@@ -156,7 +128,7 @@ describe.skipIf(process.env.TEST_HTTP_ADAPTER === "fastify")(
 			const warnSpy = vi.spyOn(Logger.prototype, "warn");
 			const middleware = vi.fn();
 
-			configureHonoAuthModule(undefined, { middleware });
+			mountOnHono(undefined, { middleware });
 
 			expect(warnSpy).toHaveBeenCalledWith(
 				expect.stringContaining("`middleware` is not supported"),

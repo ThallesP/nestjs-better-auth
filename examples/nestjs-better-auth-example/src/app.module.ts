@@ -4,12 +4,6 @@ import { auth } from "./auth";
 import { PokemonModule } from "./pokemon/pokemon.module";
 
 @Module({
-	imports: [
-		AuthModule.forRoot({
-			auth,
-			disableTrustedOriginsCors: true, // Disable CORS in Better Auth since we're handling it globally in Fastify
-		}),
-		PokemonModule,
-	],
+	imports: [AuthModule.forRoot({ auth }), PokemonModule],
 })
 export class AppModule {}
