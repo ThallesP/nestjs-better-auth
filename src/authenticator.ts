@@ -28,7 +28,11 @@ export type Authenticated = {
 	method: string;
 	user?: { id: string; role?: string | string[] };
 	session?: { activeOrganizationId?: string };
-	key?: { referenceId?: string; permissions?: PermissionCheck | null };
+	key?: {
+		configId?: string | null;
+		referenceId?: string;
+		permissions?: PermissionCheck | null;
+	};
 };
 
 @Injectable()
