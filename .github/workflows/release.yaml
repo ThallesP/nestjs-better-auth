@@ -50,6 +50,7 @@ jobs:
       - name: Release to NPM
         run: |
           if [ "${{ github.event.release.prerelease }}" = "true" ]; then
+            cp README.v3.md README.md
             npm publish --provenance --access public --tag next
           else
             npm publish --provenance --access public
