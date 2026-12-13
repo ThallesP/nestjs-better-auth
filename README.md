@@ -2,6 +2,11 @@
 
 A comprehensive NestJS integration library for [Better Auth](https://www.better-auth.com/), providing seamless authentication and authorization for your NestJS applications.
 
+> [!NOTE]
+> These are the docs for **v2**, the version `npm install @thallesp/nestjs-better-auth` gives you.
+>
+> **Looking for v3?** It is in release candidate: [read the v3 docs](./README.v3.md).
+
 ## Installation
 
 Install the library in your NestJS project:
@@ -19,15 +24,45 @@ pnpm add @thallesp/nestjs-better-auth
 # Using bun
 bun add @thallesp/nestjs-better-auth
 ```
+
 ## Prerequisites
 
-- Node.js 22.22.1 or newer (ESM-only package)
-- NestJS 11 or 12
-- Better Auth 1.5 or newer, installed and configured ([installation guide](https://www.better-auth.com/docs/installation))
+> [!IMPORTANT]  
+> Requires `better-auth` >= 1.5.0. Older versions are deprecated and unsupported.
+
+Before you start, make sure you have:
+
+- A working NestJS application
+- Better Auth (>= 1.5.0) installed and configured ([installation guide](https://www.better-auth.com/docs/installation))
 
 ## Basic Setup
 
-Import `AuthModule` in your root module:
+**1. Disable Body Parser**
+
+Disable NestJS's built-in body parser to allow Better Auth to handle the raw request body:
+
+```ts title="main.ts"
+import { NestFactory } from "@nestjs/core";
+import { AppModule } from "./app.module";
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, {
+    // The library will re-add the default body parsers for non-auth routes.
+    bodyParser: false,
+  });
+  await app.listen(process.env.PORT ?? 3333);
+}
+bootstrap();
+```
+
+> [!IMPORTANT]
+> **Side Effect:** Since we disable NestJS's built-in body parser, the `rawBody: true` option in `NestFactory.create()` has no effect.
+> If you need access to `req.rawBody` (e.g., for webhook signature verification), use `bodyParser.rawBody` in `AuthModule.forRoot()` instead.
+> See [Module Options](#module-options) for details.
+
+**2. Import AuthModule**
+
+Import the `AuthModule` in your root module:
 
 ```ts title="app.module.ts"
 import { Module } from "@nestjs/common";
@@ -35,241 +70,367 @@ import { AuthModule } from "@thallesp/nestjs-better-auth";
 import { auth } from "./auth";
 
 @Module({
-  imports: [AuthModule.forRoot({ auth })],
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      bodyParser: {
+        json: { limit: "2mb" },
+        urlencoded: { limit: "2mb", extended: true },
+        rawBody: true,
+      },
+    }),
+  ],
 })
 export class AppModule {}
 ```
 
-That is all. The module serves the Better Auth routes on your `basePath` (default `/api/auth`) and guards every other route.
+Both `bodyParser.json` and `bodyParser.urlencoded` accept parser options plus an `enabled` flag if you want to disable either parser individually. Set `bodyParser.rawBody` to `true` if you also want Nest-style `req.rawBody` support.
 
-Nest's body parser stays on, and `rawBody: true` in `NestFactory.create()` works as usual. Turn `rawBody` on if a Better Auth plugin verifies a webhook signature (Stripe, for example), so Better Auth receives the exact bytes that were signed.
+On Fastify, `bodyParser.urlencoded` with `extended: true` uses the optional peer dependency `qs`. Install `qs` in your application if you want nested URL-encoded parsing there.
 
-CORS is your application's: `app.enableCors()` or the `cors` option of `NestFactory.create()` covers the Better Auth routes too. Remember `credentials: true` when the browser sends cookies.
-
-### Type it once
-
-Tell the library about your `auth` instance and every type follows from it: the session, `AuthService`, and the auth methods your plugins provide.
-
-```ts title="auth.ts"
-import { betterAuth } from "better-auth";
-
-export const auth = betterAuth({
-  // ...
-});
-
-declare module "@thallesp/nestjs-better-auth" {
-  interface AuthRegistry {
-    auth: typeof auth;
-  }
-}
-```
+If you configure `trustedOrigins`, this module also applies Better Auth CORS headers for auth routes. On Fastify, Better Auth routes are mounted through middleware, so app-level `@fastify/cors` does not fully cover them by itself.
 
 ## Route Protection
 
-An `AuthGuard` is registered globally. Every HTTP, GraphQL and WebSocket handler needs an authenticated caller unless you say otherwise:
+**Global by default**: An `AuthGuard` is registered globally by this module. All routes are protected unless you explicitly allow access with `@AllowAnonymous()` or mark them as optional with `@OptionalAuth()`.
+
+GraphQL is supported and works the same way as REST: the global guard applies to resolvers too, and you can use `@AllowAnonymous()`/`@OptionalAuth()` on queries and mutations.
+
+WebSocket is also supported and works in the same way as REST and GraphQL: you can use `@AllowAnonymous()`/`@OptionalAuth()` on any connections, but you must set the AuthGuard for all of them, either at the Gateway or Message level, like so:
 
 ```ts
+import { SubscribeMessage, WebSocketGateway } from "@nestjs/websockets";
+import { UseGuards } from "@nestjs/common";
+import { AuthGuard } from '@thallesp/nestjs-better-auth';
+
+@WebSocketGateway({
+	path: "/ws",
+	namespace: "test",
+	cors: {
+		origin: "*",
+	},
+})
+@UseGuards(AuthGuard)
+export class TestGateway { /* ... */ }
+```
+
+Check the [test gateway](https://github.com/ThallesP/nestjs-better-auth/blob/v2/tests/shared/test-gateway.ts) for a full example.
+
+## Decorators
+
+Better Auth provides several decorators to enhance your authentication setup:
+
+### Session Decorator
+
+Access the user session in your controllers:
+
+```ts title="user.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  @Get("me")
+  async getProfile(@Session() session: UserSession) {
+    return session;
+  }
+}
+```
+
+### AllowAnonymous and OptionalAuth Decorators
+
+Control authentication requirements for specific routes:
+
+```ts title="app.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { AllowAnonymous, OptionalAuth } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+export class UserController {
+  @Get("public")
+  @AllowAnonymous() // Allow anonymous access (no authentication required)
+  async publicRoute() {
+    return { message: "This route is public" };
+  }
+
+  @Get("optional")
+  @OptionalAuth() // Authentication is optional for this route
+  async optionalRoute(@Session() session: UserSession) {
+    return { authenticated: !!session, session };
+  }
+}
+```
+
+Alternatively, use as a class decorator for an entire controller:
+
+```ts title="app.controller.ts"
+@AllowAnonymous() // All routes inside this controller are public
+@Controller("public")
+export class PublicController {
+  /* */
+}
+
+@OptionalAuth() // Authentication is optional for all routes
+@Controller("optional")
+export class OptionalController {
+  /* */
+}
+```
+
+### Role-Based Access Control
+
+This library provides two role decorators for different use cases:
+
+| Decorator | Checks | Use Case |
+|-----------|--------|----------|
+| `@Roles()` | `user.role` only | System-level roles ([admin plugin](https://www.better-auth.com/docs/plugins/admin)) |
+| `@RequireActiveOrg()` | Active organization only | Routes that only need `activeOrganizationId` for scoping |
+| `@OrgRoles()` | Active organization + organization member role | Organization-level roles ([organization plugin](https://www.better-auth.com/docs/plugins/organization)) |
+
+> [!IMPORTANT]
+> These decorators are intentionally **separate** to prevent privilege escalation. The `@Roles()` decorator only checks `user.role` and does **not** check organization member roles. This ensures an organization admin cannot bypass system-level admin protection.
+
+#### @Roles() - System-Level Roles
+
+Use `@Roles()` for system-wide admin protection. This checks only the `user.role` field from Better Auth's [admin plugin](https://www.better-auth.com/docs/plugins/admin).
+
+```ts title="admin.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { Roles } from "@thallesp/nestjs-better-auth";
+
+@Controller("admin")
+export class AdminController {
+  @Roles(["admin"])
+  @Get("dashboard")
+  async adminDashboard() {
+    // Only users with user.role = 'admin' can access
+    // Organization admins CANNOT access this route
+    return { message: "System admin dashboard" };
+  }
+}
+
+// Or as a class decorator
+@Roles(["admin"])
+@Controller("admin")
+export class AdminController {
+  /* All routes require user.role = 'admin' */
+}
+```
+
+#### @RequireActiveOrg() - Active Organization Only
+
+Use `@RequireActiveOrg()` when a route or controller only needs an active organization context. This requires authentication and `session.activeOrganizationId`, but does not require any specific organization role.
+
+```ts title="projects.controller.ts"
 import { Controller, Get } from "@nestjs/common";
 import {
-  Auth,
-  type AuthContext,
-  OptionalAuth,
-  Public,
+  RequireActiveOrg,
+  Session,
+  UserSession,
 } from "@thallesp/nestjs-better-auth";
 
-@Controller("posts")
-export class PostsController {
-  @Get("mine")
-  mine(@Auth() auth: AuthContext<"session">) {
-    return auth.user.id;
-  }
-
-  @OptionalAuth()
-  @Get("featured")
-  featured(@Auth() auth: AuthContext<"session"> | null) {
-    return auth ? `Hi ${auth.user.name}` : "Sign in to save posts";
-  }
-
-  @Public()
-  @Get("health")
-  health() {
-    return { ok: true };
+@RequireActiveOrg()
+@Controller("projects")
+export class ProjectsController {
+  @Get()
+  async listProjects(@Session() session: UserSession) {
+    return { orgId: session.session.activeOrganizationId };
   }
 }
 ```
 
-- `@Public()` skips authentication. Better Auth is not called at all, so the route keeps working when the session store is down and `@Auth()` is always `undefined`. Use it for health checks and webhooks.
-- `@OptionalAuth()` authenticates when it can and lets the request through when it cannot.
-- On a `@Public()` controller, a handler with an auth decorator of its own (`@Roles()`, `@AuthMethods()`, `@OptionalAuth()`...) is authenticated.
+Use this when the controller only needs an active organization ID for scoping data, but authorization is handled elsewhere or organization roles are dynamic.
 
-Neither is related to Better Auth's `anonymous` plugin, which signs guests in as real users (see [Auth Methods](#auth-methods)).
+#### @OrgRoles() - Organization-Level Roles
 
-Handlers of other transports (microservices, queues) are not authenticated by this guard.
+Use `@OrgRoles()` for organization-scoped protection when you want to require an active organization and one of the specified organization member roles.
 
-## Auth Methods
+```ts title="org.controller.ts"
+import { Controller, Get } from "@nestjs/common";
+import { OrgRoles, Session, UserSession } from "@thallesp/nestjs-better-auth";
 
-An auth method is a way of proving who is calling. `@Auth()` injects the result, and `AuthContext<...>` names the methods the route allows:
+@Controller("org")
+export class OrgController {
+  @OrgRoles(["owner", "admin"])
+  @Get("settings")
+  async getOrgSettings(@Session() session: UserSession) {
+    // Only org owners/admins can access (requires activeOrganizationId)
+    // System admins (user.role = 'admin') CANNOT access without org context
+    return { orgId: session.session.activeOrganizationId };
+  }
 
-| Method | Available | Proves | `@Auth()` gives |
-| --- | --- | --- | --- |
-| `"session"` | always | the session cookie | `user`, `session` |
-| `"bearer"` | `bearer` plugin | `Authorization: Bearer <session token>` | `user`, `session` |
-| `"anonymous"` | `anonymous` plugin | a guest session (`user.isAnonymous`) | `user`, `session` |
-| `"apiKey"` | `@better-auth/api-key` plugin | the `x-api-key` header | `key` |
-| `"jwt"` | `jwt` plugin | `Authorization: Bearer <JWT>` | `payload` |
-
-A route without `@AuthMethods()` accepts `defaultMethods`, which defaults to `["session"]`. If you use bearer tokens or anonymous sessions across most routes, add them to `defaultMethods` in `AuthModule.forRoot()`.
-
-`@AuthMethods()` is a whitelist: the route accepts those methods and nothing else, tried in order.
-
-```ts
-@AuthMethods("apiKey")
-@Get("export")
-export(@Auth() auth: AuthContext<"apiKey">) {
-  return this.exports.forOwner(auth.key.referenceId);
-}
-
-@AuthMethods("session", "apiKey")
-@Get("items")
-items(@Auth() auth: AuthContext<"session" | "apiKey">) {
-  if (auth.method === "apiKey") return this.items.forOwner(auth.key.referenceId);
-
-  return this.items.forOwner(auth.user.id);
-}
-
-@AuthMethods("session")
-@Post("billing")
-billing(@Auth() auth: AuthContext<"session">) {
-  // guests and bearer tokens get 401 here
-}
-```
-
-`auth.key.referenceId` is the owner ID stored by Better Auth's API key plugin: a `userId` by default, or an `organizationId` when configured with `references: "organization"`.
-
-With `AuthRegistry` set, naming a method whose plugin is not installed is a compile error.
-
-### Your own methods
-
-A method is a function that returns who is calling, or `null` when the request is not its (so the guard tries the next allowed method, or returns 401 if none match). Throw a Nest `HttpException` (such as `ForbiddenException` for 403) to reject the request immediately without trying later methods. Use custom methods for your own key table, an internal service token, or a narrower kind of session:
-
-```ts title="auth-methods.ts"
-import type { AuthMethodInput } from "@thallesp/nestjs-better-auth";
-
-export function createAuthMethods(keys: PartnerKeysService) {
-  return {
-    partner: async ({ headers }: AuthMethodInput) => {
-      const partner = await keys.find(headers.get("x-partner-key"));
-      if (!partner) return null;
-
-      return { partner };
-    },
-    verified: async ({ getSession }: AuthMethodInput) => {
-      const session = await getSession();
-      if (!session?.user.emailVerified) return null;
-
-      return session;
-    },
-  };
-}
-
-declare module "@thallesp/nestjs-better-auth" {
-  interface AuthRegistry {
-    methods: ReturnType<typeof createAuthMethods>;
+  @OrgRoles(["owner"])
+  @Get("billing")
+  async getOrgBilling() {
+    // Only org owners can access
+    return { message: "Billing settings" };
   }
 }
 ```
 
-```ts title="app.module.ts"
-AuthModule.forRootAsync({
-  imports: [PartnersModule],
-  inject: [PartnerKeysService],
-  useFactory: (keys: PartnerKeysService) => ({
-    auth,
-    methods: createAuthMethods(keys),
-  }),
+> [!NOTE]
+> Both role decorators accept any role strings you define. Better Auth's organization plugin provides default roles (`owner`, `admin`, `member`), but you can configure custom roles. The organization creator automatically gets the `owner` role.
+
+### Permission-Based Access Control
+
+This library provides two permission decorators for fine-grained access control:
+
+| Decorator | Checks | Use Case |
+|-----------|--------|----------|
+| `@UserHasPermission()` | User-level permissions | System-level permissions ([admin plugin access control](https://www.better-auth.com/docs/plugins/admin/access-control)) |
+| `@MemberHasPermission()` | Organization member permissions | Organization-level permissions ([organization plugin access control](https://www.better-auth.com/docs/plugins/organization#access-control)) |
+
+#### @UserHasPermission() - System-Level Permissions
+
+Use `@UserHasPermission()` for system-wide permission-based access control. This checks user permissions using Better Auth's [admin plugin access control](https://www.better-auth.com/docs/plugins/admin/access-control).
+
+**Prerequisites:**
+- Configure access control in your Better Auth admin plugin
+
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { admin } from "better-auth/plugins/admin";
+import { createAccessControl } from "better-auth/plugins/access";
+
+const statement = {
+  project: ["create", "share", "update", "delete"],
+  sale: ["create", "read", "update", "delete"],
+} as const;
+
+const ac = createAccessControl(statement);
+
+const editor = ac.newRole({
+  project: ["create", "update"],
+});
+
+const admin = ac.newRole({
+  project: ["create", "update", "delete"],
+  sale: ["create", "read", "update", "delete"],
+});
+
+export const auth = betterAuth({
+  plugins: [
+    admin({
+      ac,
+      roles: {
+        editor,
+        admin,
+      },
+    }),
+  ],
 });
 ```
 
-```ts
-@AuthMethods("partner")
-@Get("orders")
-orders(@Auth() auth: AuthContext<"partner">) {
-  return this.orders.forPartner(auth.partner.id);
+**Usage:**
+
+```ts title="project.controller.ts"
+import { Controller, Get, Post } from "@nestjs/common";
+import { UserHasPermission } from "@thallesp/nestjs-better-auth";
+
+@Controller("projects")
+export class ProjectController {
+  @UserHasPermission({ permission: { project: ["create", "update"] } })
+  @Post()
+  async createProject() {
+    // Only users with project: ["create", "update"] permissions can access
+    return { message: "Project created" };
+  }
+
+  @UserHasPermission({ permission: { project: ["delete"] } })
+  @Post(":id/delete")
+  async deleteProject() {
+    // Only users with project: ["delete"] permission can access
+    return { message: "Project deleted" };
+  }
+
+  @UserHasPermission({
+    permissions: { project: ["create"], sale: ["create"] },
+  })
 }
 ```
 
-A method named like a built-in one replaces it.
+**Options:**
 
-## Roles and Permissions
+- `permission`: A single permission check (e.g., `{ project: ["create", "update"] }`)
+- `permissions`: Multiple permission checks across resources (e.g., `{ project: ["create"], sale: ["create"] }`)
+- `role` (server-only): Check permissions for a specific role
+- `userId` (optional): Check permissions for a specific user (defaults to current user)
 
-These run after authentication and answer 403 when the caller does not qualify:
+#### @MemberHasPermission() - Organization-Level Permissions
 
-```ts
-@Roles(["admin"])                                // user.role (admin plugin)
-@Permissions({ project: ["create", "update"] })  // admin plugin access control
+Use `@MemberHasPermission()` for organization-scoped permission-based access control. This checks organization member permissions using Better Auth's [organization plugin access control](https://www.better-auth.com/docs/plugins/organization#access-control). Requires an active organization (`activeOrganizationId` in session).
 
-@OrgRoles(["owner", "admin"])                    // organization plugin member role
-@OrgPermissions({ project: ["create"] })         // organization plugin access control
-```
+**Prerequisites:**
+- Configure access control in your Better Auth organization plugin
+- Define custom organization roles with permissions
 
-- `@Roles()` and `@OrgRoles()` are separate on purpose: an organization admin is not a system admin.
-- `@OrgPermissions()` accepts both an active organization member session and an organization-owned API key (`references: "organization"`, where `auth.key.referenceId` is the `organizationId`). User-owned API keys are denied with 403.
-- A key is organization-owned when its `configId` is in the module's `orgApiKeyConfigIds`. List there every API key configuration with `references: "organization"`; without it every API key is denied on these routes.
-- `@OrgPermissions()` checks the key's own `permissions` for an organization-owned API key, and `@Permissions()` checks the key's own `permissions` for any API key.
-- A key has no user or member role, so `@Roles()` and `@OrgRoles()` deny API keys.
-- On an `@OptionalAuth()` route that carries one of these, a caller who is not signed in gets 401.
-- If a route only needs an active organization member without a specific role or permission, check `auth.session.activeOrganizationId` / `authService.api.getActiveMember({ headers })`, or define a custom auth method so `@Auth()` injects a non-null `organizationId: string`:
+```ts title="auth.ts"
+import { betterAuth } from "better-auth";
+import { organization } from "better-auth/plugins/organization";
+import { createAccessControl } from "better-auth/plugins/access";
 
-```ts
-// In AuthModule.forRoot({ auth, methods: { org: ... } })
-org: async ({ headers, getSession }: AuthMethodInput) => {
-  const session = await getSession();
-  if (!session?.session.activeOrganizationId) return null;
+const statement = {
+  project: ["create", "share", "update", "delete"],
+  sale: ["create", "read", "update", "delete"],
+  organization: ["update", "delete"],
+} as const;
 
-  const member = await auth.api.getActiveMember({ headers }).catch(() => null);
-  if (!member) return null;
+const ac = createAccessControl(statement);
 
-  return { ...session, member, organizationId: member.organizationId };
-},
-```
+const editor = ac.newRole({
+  project: ["create", "update"],
+});
 
-Example of a mixed session and organization API key route:
+const admin = ac.newRole({
+  project: ["create", "update", "delete"],
+  organization: ["update"],
+});
 
-```ts
-@AuthMethods("session", "apiKey")
-@OrgPermissions({ task: ["create"] })
-@Post("tasks")
-createTask(@Auth() auth: AuthContext<"session" | "apiKey">) {
-  const organizationId =
-    auth.method === "apiKey"
-      ? auth.key.referenceId
-      : auth.session.activeOrganizationId!;
-  return this.tasks.create(organizationId);
-}
-```
-
-## GraphQL and WebSockets
-
-GraphQL resolvers are guarded like controllers, and `@Auth()` works in them. With `fieldResolverEnhancers: ["guards"]`, every field of a query shares one session read.
-
-On Fastify, put the reply in your GraphQL context so renewed session cookies reach the response:
-
-```ts
-GraphQLModule.forRoot({
-  // ...
-  context: (request, reply) => ({ req: request, reply }),
+export const auth = betterAuth({
+  plugins: [
+    organization({
+      ac,
+      roles: {
+        editor,
+        admin,
+      },
+    }),
+  ],
 });
 ```
 
-WebSocket gateways need the guard applied explicitly:
+**Usage:**
 
-```ts
-@WebSocketGateway({ path: "/ws" })
-@UseGuards(AuthGuard)
-export class EventsGateway {}
+```ts title="org-project.controller.ts"
+import { Controller, Get, Post } from "@nestjs/common";
+import { MemberHasPermission, Session, UserSession } from "@thallesp/nestjs-better-auth";
+
+@Controller("org/projects")
+export class OrgProjectController {
+  @MemberHasPermission({ permissions: { project: ["create", "update"] } })
+  @Post()
+  async createProject(@Session() session: UserSession) {
+    // Only org members with project: ["create", "update"] permissions can access
+    // Requires activeOrganizationId in session
+    return {
+      message: "Project created",
+      orgId: session.session.activeOrganizationId,
+    };
+  }
+
+  @MemberHasPermission({ permissions: { project: ["delete"] } })
+  @Post(":id/delete")
+  async deleteProject() {
+    // Only org members with project: ["delete"] permission can access
+    return { message: "Project deleted" };
+  }
+}
 ```
 
-## Hooks
+**Options:**
+
+- `permissions`: The permissions to check (required). Must match the structure in your organization access control.
+
 
 ### Hook Decorators
 
@@ -329,8 +490,6 @@ import { auth } from "./auth";
 export class AppModule {}
 ```
 
-A hook's return value works as in Better Auth: a `@BeforeHook` can return `{ context }` to change the request, or a response to answer it. The hooks set in `betterAuth(...)` run first and keep theirs.
-
 ### Database Hook Decorators
 
 > [!IMPORTANT]
@@ -357,7 +516,6 @@ import {
   DatabaseHook,
   BeforeCreate,
   AfterCreate,
-  type DatabaseHookPayload,
 } from "@thallesp/nestjs-better-auth";
 import { EmailService } from "./email.service";
 
@@ -367,7 +525,7 @@ export class UserCreateHook {
   constructor(private readonly emailService: EmailService) {}
 
   @BeforeCreate("user")
-  async beforeUserCreate(user: DatabaseHookPayload<"user">) {
+  async beforeUserCreate(user) {
     return {
       data: {
         ...user,
@@ -378,7 +536,7 @@ export class UserCreateHook {
   }
 
   @AfterCreate("user")
-  async afterUserCreate(user: DatabaseHookPayload<"user">) {
+  async afterUserCreate(user) {
     await this.emailService.sendWelcomeEmail(user.email);
   }
 }
@@ -413,98 +571,189 @@ Available method decorators:
 
 Where `model` is one of: `"user"`, `"session"`, `"account"`, `"verification"`.
 
-`before` hooks can return `false` to abort the operation, or `{ data: ... }` to modify the data before it's written. `after` hooks are for side effects only. When several hooks run on the same operation, the one from your `betterAuth()` config runs first, then each provider in turn, and each receives the record as changed by the ones before it.
+`before` hooks can return `false` to abort the operation, or `{ data: ... }` to modify the data before it's written. `after` hooks are for side effects only.
 
 ## AuthService
 
-`AuthService` gives you the Better Auth instance, typed from `AuthRegistry`:
+The `AuthService` is automatically provided by the `AuthModule` and can be injected into your controllers to access the Better Auth instance and its API endpoints.
 
-```ts
-import { Controller, Get, Req } from "@nestjs/common";
+```ts title="users.controller.ts"
+import { Controller, Get, Post, Request, Body } from "@nestjs/common";
 import { AuthService } from "@thallesp/nestjs-better-auth";
 import { fromNodeHeaders } from "better-auth/node";
-import type { Request } from "express";
+import type { Request as ExpressRequest } from "express";
+import { auth } from "../auth";
 
 @Controller("users")
 export class UsersController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private authService: AuthService<typeof auth>) {}
 
   @Get("accounts")
-  accounts(@Req() req: Request) {
-    return this.authService.api.listUserAccounts({
+  async getAccounts(@Request() req: ExpressRequest) {
+    // Pass the request headers to the auth API
+    const accounts = await this.authService.api.listUserAccounts({
+      headers: fromNodeHeaders(req.headers),
+    });
+
+    return { accounts };
+  }
+
+  @Post("api-keys")
+  async createApiKey(@Request() req: ExpressRequest, @Body() body) {
+    // Access plugin-specific functionality with request headers
+    // createApiKey is a method added by a plugin, not part of the core API
+    return this.authService.api.createApiKey({
+      ...body,
       headers: fromNodeHeaders(req.headers),
     });
   }
 }
 ```
 
-Outside a guarded handler (an interceptor, a tRPC context), `authService.getSession(req.headers)` reads the session from Node request headers.
+When using plugins that extend the Auth type with additional functionality, use generics to access the extended features as shown above with `AuthService<typeof auth>`. This ensures type safety when using plugin-specific API methods like `createApiKey`.
 
 ## Request Object Access
 
-The guard also leaves the result on the request, for interceptors and tools like Sentry:
+You can access the session and user through the request object:
 
-- `req.auth`: what `@Auth()` injects
-- `req.user`: the user, or `null` for methods without one
-- `req.session`: `{ user, session }` for session-backed methods, otherwise `null`
+```ts
+import { Controller, Get, Request } from "@nestjs/common";
+import type { Request as ExpressRequest } from "express";
+
+@Controller("users")
+export class UserController {
+  @Get("me")
+  async getProfile(@Request() req: ExpressRequest) {
+    return {
+      session: req.session, // Session is attached to the request
+      user: req.user, // User object is attached to the request
+    };
+  }
+}
+```
+
+The request object provides:
+
+- `req.session`: The full session object containing user data and authentication state
+- `req.user`: A direct reference to the user object from the session (useful for observability tools like Sentry)
+
+### Advanced: Disable the global AuthGuard
+
+If you prefer to manage guards yourself, you can disable the global guard and then apply `@UseGuards(AuthGuard)` per controller/route or register it via `APP_GUARD`.
+
+```ts title="app.module.ts"
+import { Module } from "@nestjs/common";
+import { AuthModule } from "@thallesp/nestjs-better-auth";
+import { auth } from "./auth";
+
+@Module({
+  imports: [
+    AuthModule.forRoot({
+      auth,
+      disableGlobalAuthGuard: true,
+    }),
+  ],
+})
+export class AppModule {}
+```
+
+```ts title="app.controller.ts"
+import { Controller, Get, UseGuards } from "@nestjs/common";
+import { AuthGuard } from "@thallesp/nestjs-better-auth";
+
+@Controller("users")
+@UseGuards(AuthGuard)
+export class UserController {
+  @Get("me")
+  async getProfile() {
+    return { message: "Protected route" };
+  }
+}
+```
 
 ## Module Options
+
+When configuring `AuthModule.forRoot()`, you can provide options to customize the behavior:
+
+```typescript
+AuthModule.forRoot({
+  auth,
+  disableTrustedOriginsCors: false,
+  bodyParser: {
+    json: { enabled: true },
+    urlencoded: { enabled: true, extended: true },
+    rawBody: false,
+  },
+  disableBodyParser: false,
+  enableRawBodyParser: false,
+  disableGlobalAuthGuard: false,
+  disableControllers: false,
+});
+```
+
+The available options are:
+
+| Option                      | Default | Description                                                                                                                                                              |
+| --------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `disableTrustedOriginsCors` | `false` | When set to `true`, disables the automatic CORS configuration for the origins specified in `trustedOrigins`. On Fastify, use this only if you want to fully manage Better Auth route CORS yourself. |
+| `bodyParser`                | Re-adds JSON and URL-encoded body parsers | Configure the body parsers re-added by the module after Nest body parsing is disabled. `json` and `urlencoded` accept the parser options object plus `enabled?: boolean`, and `rawBody?: boolean` enables `req.rawBody`. |
+| `disableBodyParser`         | `false` | Deprecated. Use `bodyParser.json.enabled` and `bodyParser.urlencoded.enabled` instead. When set to `true`, disables both parsers unless you explicitly re-enable one in `bodyParser`. |
+| `enableRawBodyParser`       | `false` | Deprecated. Use `bodyParser.rawBody` instead. When set to `true`, enables raw body parsing and attaches the raw buffer to `req.rawBody`. |
+| `disableGlobalAuthGuard`    | `false` | When set to `true`, does not register `AuthGuard` as a global guard. Use this if you prefer to apply `AuthGuard` manually or register it yourself via `APP_GUARD`.       |
+| `disableControllers`        | `false` | When set to `true`, does not register any controllers. Use this if you want to handle routes manually.                                                                   |
+| `middleware`                | `undefined` | Optional middleware function that wraps the Better Auth handler. Receives `(req, res, next)` parameters. Useful for integrating with request-scoped libraries like MikroORM's RequestContext. |
+
+### Body Parser Configuration
+
+Use `bodyParser` to customize the parsers that this library re-adds after you disable Nest's built-in body parser:
 
 ```ts
 AuthModule.forRoot({
   auth,
-  methods: { /* your own auth methods */ },
-  defaultMethods: ["session", "apiKey"],
-  apiKeyHeader: "x-api-key",
-  orgApiKeyConfigIds: ["org"],
-  disableHandler: false,
-  middleware: (req, res, next) => next(),
-  isGlobal: true,
-  disableGlobalAuthGuard: false,
+  bodyParser: {
+    json: {
+      limit: "2mb",
+    },
+    urlencoded: {
+      enabled: true,
+      extended: true,
+      limit: "2mb",
+    },
+    rawBody: true,
+  },
 });
 ```
 
-| Option | Default | Description |
-| --- | --- | --- |
-| `auth` | required | Your Better Auth instance. |
-| `methods` | none | Your own auth methods, by name. |
-| `defaultMethods` | `["session"]` | The methods a route accepts without `@AuthMethods()`. |
-| `apiKeyHeader` | `"x-api-key"` | The header the `"apiKey"` method reads. Set it when the plugin uses another one. |
-| `orgApiKeyConfigIds` | `[]` | The `configId` of every API key configuration with `references: "organization"`. Only their keys pass `@OrgPermissions()`. |
-| `disableHandler` | `false` | Do not serve the Better Auth routes from this application, for services that only guard routes. |
-| `middleware` | none | `(req, res, next)` around the Better Auth handler, for request-scoped libraries such as MikroORM's `RequestContext`. Not supported on Hono. |
-| `isGlobal` | `true` | Register the module globally. |
-| `disableGlobalAuthGuard` | `false` | Do not register `AuthGuard` globally; apply it yourself with `@UseGuards(AuthGuard)`. |
+`bodyParser.rawBody` enables `req.rawBody` support, while `bodyParser.json` and `bodyParser.urlencoded` configure the corresponding parser behavior for the active adapter.
 
-`forRootAsync()` takes `imports`, `inject` and a `useFactory` that returns the options above. `isGlobal` and `disableGlobalAuthGuard` go next to `useFactory`, not in what it returns.
+If you use Fastify with `bodyParser.urlencoded({ extended: true })`, install the optional peer dependency `qs` to enable nested form parsing.
 
-## Adapters
+### CORS on Fastify
 
-Express, Fastify, Nest's Node adapter (`@nestjs/platform-node`) and Hono adapters are supported with no extra setup. The Nest global prefix is not applied to the Better Auth routes; change `basePath` in your `betterAuth()` config instead.
+If your Better Auth config sets `trustedOrigins`, this module applies CORS to Better Auth routes automatically.
 
-On Express and the Node adapter, Nest parses a JSON or form body before Better Auth sees it and the module hands it back in the same format. Enable Nest's `rawBody: true` when the exact bytes matter.
+On Fastify, Better Auth routes are served through middleware internally. Because of that:
 
-## Migrating from v2
+- app-level `@fastify/cors` does not fully apply to Better Auth routes on its own
+- this module applies Better Auth route CORS from `trustedOrigins`
 
-1. Remove `bodyParser: false` from `NestFactory.create()`, and the `bodyParser`, `disableBodyParser` and `enableRawBodyParser` module options. Configure body parsing on Nest itself (`rawBody: true`, `app.useBodyParser()`).
-2. The module no longer sets CORS from `trustedOrigins`. Call `app.enableCors({ origin, credentials: true })` and remove `disableTrustedOriginsCors`.
-3. `disableControllers` is now `disableHandler`, and it goes in the module options.
-4. `@Public()` no longer reads the session. Routes that were public but still used the session should use `@OptionalAuth()`.
-5. Replace the removed v2 decorators:
+This Fastify fallback only supports array-based `trustedOrigins`. Function-based `trustedOrigins` remain unsupported unless you set `disableTrustedOriginsCors: true` and manage Better Auth route CORS manually.
 
-   | v2 | v3 |
-   | --- | --- |
-   | `@AllowAnonymous()`, `@Optional()` | `@OptionalAuth()`, or `@Public()` to skip authentication |
-   | `@Session() session: UserSession` | `@Auth() auth: AuthContext<"session">` |
-   | `@RequireActiveOrg()` | Check `auth.session.activeOrganizationId` / `getActiveMember`, or use a custom auth method |
-   | `@UserHasPermission({ permission })` | `@Permissions(permission)` |
-   | `@MemberHasPermission({ permissions })` | `@OrgPermissions(permissions)` |
+Set `disableTrustedOriginsCors: true` only if you want to fully manage Better Auth route CORS yourself.
 
-6. `defaultMethods` is now strictly `["session"]`. If your app accepts bearer tokens or anonymous sessions across routes without `@AuthMethods()`, set `defaultMethods: ["session", "bearer"]` (or include `"anonymous"`) in `AuthModule.forRoot()`.
-7. `AuthService<typeof auth>` and `UserSession<typeof auth>` still work; with `AuthRegistry` set the type argument is no longer needed.
-8. `AuthModule.forRootAsync()` takes `useFactory` only (`useClass` and `useExisting` are gone), and the two-argument `forRoot(auth, options)` is removed.
-9. Microservice handlers are no longer rejected by the global guard.
+### Using Custom Middleware
 
-## Community
+You can provide a custom middleware function that wraps the Better Auth handler. This is particularly useful when integrating with libraries like MikroORM that require request context:
 
-Questions, ideas or just want to talk? Come say hi on [Discord](https://discord.gg/pF5wfWZMSH).
+```typescript
+import { RequestContext } from '@mikro-orm/core';
+
+AuthModule.forRoot({
+  auth,
+  middleware: (req, res, next) => {
+    RequestContext.create(orm.em, next);
+  },
+});
+```
+
+The middleware receives standard Express middleware parameters `(req, res, next)` where `next` is a function that invokes the Better Auth handler.
